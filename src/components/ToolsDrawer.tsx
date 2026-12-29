@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { ArrowUpRight, Dices, Ear, EarOff, Eraser, Redo2, Share2, Undo2, X } from 'lucide-react';
+import { Ear, EarOff, Eraser, Headphones, Redo2, Share2, Undo2, X } from 'lucide-react';
 
 interface ToolsDrawerProps {
   canUndo: boolean;
@@ -7,12 +7,12 @@ interface ToolsDrawerProps {
   hoverSound: boolean;
   audioUnlocked: boolean;
   muted: boolean;
-  onShuffle: () => void;
   onClear: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onHoverToggle: () => void;
   onShare: () => void;
+  onOpenCue: () => void;
   onClose: () => void;
 }
 
@@ -22,12 +22,12 @@ export function ToolsDrawer({
   hoverSound,
   audioUnlocked,
   muted,
-  onShuffle,
   onClear,
   onUndo,
   onRedo,
   onHoverToggle,
   onShare,
+  onOpenCue,
   onClose,
 }: ToolsDrawerProps) {
   const drawerRef = useRef<HTMLElement>(null);
@@ -96,17 +96,6 @@ export function ToolsDrawer({
           </button>
         </div>
 
-        <button type="button" className="toolShuffle" onClick={onShuffle} title="Generate a fresh groove with your current row voices">
-          <span className="toolShuffleIcon" aria-hidden="true">
-            <Dices size={20} />
-          </span>
-          <span className="toolText">
-            <strong>Shuffle</strong>
-            <small>Fresh groove, same row voices</small>
-          </span>
-          <ArrowUpRight size={18} aria-hidden="true" />
-        </button>
-
         <div className="toolRow">
           <button type="button" className="toolSquare" onClick={onUndo} disabled={!canUndo}>
             <Undo2 size={16} aria-hidden="true" />
@@ -127,6 +116,16 @@ export function ToolsDrawer({
           <span className="toolText">
             <strong>Share loop</strong>
             <small>Copy a link with tiles, voices and tuning</small>
+          </span>
+        </button>
+
+        <button type="button" className="toolLine" onClick={onOpenCue}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <Headphones size={17} />
+          </span>
+          <span className="toolText">
+            <strong>Headphone cue</strong>
+            <small>Hear edits before the room does</small>
           </span>
         </button>
 

@@ -22,7 +22,9 @@ npm test          # unit tests (Vitest)
 - **Mute a row** — press `M` beside any row (or **Mute** inside that row's picker). A muted row keeps its tiles lit and its voice, but is skipped during playback and previews. The header and step monitor show how many rows are muted.
 - **Tune** — click a tile, its row's note pill, or a row header to select it, then use the dark control deck's **Tune** module. Choose **Instrument** to transpose an entire row or **Tile** to layer a per-tile override on top; the single knob, ± buttons and **Reset** act on the active scope only. Pitched voices move in semitones; noise and texture voices treat the offset as tone/filter steps. Coral row notes mark row tuning, coral tile corners mark per-tile overrides, and the header counts what is tuned. `Shift`/`Alt`-click a tile to select it without toggling.
 - **Control the sound** — the **Tempo** knob spans 50–128 BPM, **Level** sets master volume and master mute, and **Monitor** tracks the 16 steps as the loop plays. On the top bar, the big play button starts and pauses the loop (stopping rewinds), the red square stops and rewinds, and the green pulse pill arms audio on first use and doubles as the master mute afterwards.
-- **Tools** — the hamburger (or gear) opens the toolbox drawer: **Shuffle** builds a fresh groove around your current row voices and picks a new tempo (clearing mutes and tuning, fully undoable), **Undo**/**Redo**, **Share loop**, **Clear tiles**, and a **Hover sounds** switch. Every edit is undoable.
+- **Shuffle** — the button above the tiles builds a fresh groove around your current row voices and picks a new tempo (clearing mutes and tuning, fully undoable).
+- **Headphone cue** — the headphones button lets you hear edits before the room does. Connect two outputs, or one output with a DJ splitter cable. The room keeps playing the live loop until you press **Drop**, which swaps your edits in on the next bar. **Solo** plays only the selected row in your headphones. Two outputs needs Safari 18.4+, desktop Chrome, Edge or Firefox; the splitter should work anywhere.
+- **Tools** — the hamburger opens the toolbox drawer: **Undo**/**Redo**, **Share loop**, **Clear tiles**, and a **Hover sounds** switch. Every edit is undoable.
 - **Share & keep** — tiles, tuning, row voices, row mutes, tempo, master volume and hover preference autosave locally. **Share loop** copies a compact `#p=…` link that restores the pattern, tempo, row voices, mutes and tuning on another device while keeping that device's own volume.
 
 ## Keyboard shortcuts
@@ -38,6 +40,7 @@ npm test          # unit tests (Vitest)
 | `Cmd/Ctrl + Z` | Undo |
 | `Shift + Cmd/Ctrl + Z` or `Cmd/Ctrl + Y` | Redo |
 | `M` | Mute / unmute master sound |
+| `D` | Drop your edits to the room (cue on) |
 | `?` | Open the field guide |
 | `Esc` | Close the field guide, toolbox drawer or voice picker |
 
@@ -45,7 +48,7 @@ Inside the open voice picker, `↑`/`↓`/`Home`/`End` move between voices and `
 
 ## Layout & responsiveness
 
-- **Top bar** — cream device strip with the brand, the olive **EDIT ROW/TILE** pill (toggles tuning scope), the arm/mute pulse pill, stop square and round play button, plus the hamburger, **GUIDE** pill and gear.
+- **Top bar** — cream device strip with the brand, the olive **EDIT ROW/TILE** pill (toggles tuning scope), the arm/mute pulse pill, stop square and round play button, plus the hamburger, **GUIDE** pill and headphones button.
 - **Board** — 16-column × 10-row grid on desktop and larger screens. On portrait tablets and phones (up to 860px) and very narrow landscape screens (under 600px) it transposes to 10 voice columns × 16 step rows grouped by beat; the header row selects a voice and a compact row inspector below offers the voice picker, mute toggle and pitch readout. Landscape phones from 600px keep the 16-column board, compacted so the whole loop fits above the fold with the deck below.
 - **Control deck** — a near-black panel with minimal rotary knobs (real native range inputs layered under SVG arcs), tick marks, indicator dots and mono readouts. It sits under the board in a four-module row on desktop and collapses to a 2×2 grid on narrow screens.
 - **Voice picker** — a floating popover anchored to the row on desktop/landscape, and a bottom sheet on screens 620px and below. The field guide and toolbox drawer also adapt to small viewports.

@@ -435,7 +435,7 @@ kbd {
   border-radius: 999px;
 }
 
-.gearBtn {
+.cueToggle {
   border-radius: 50%;
 }
 
@@ -2917,7 +2917,7 @@ kbd {
     border-radius: 12px;
   }
 
-  .gearBtn {
+  .cueToggle {
     border-radius: 50%;
   }
 
@@ -3301,7 +3301,7 @@ kbd {
     font-size: 9.5px;
   }
 
-  .gearBtn {
+  .cueToggle {
     border-radius: 50%;
   }
 
@@ -3474,7 +3474,7 @@ kbd {
     border-radius: 10px;
   }
 
-  .gearBtn {
+  .cueToggle {
     display: none;
   }
 
@@ -3594,4 +3594,148 @@ kbd {
     scroll-behavior: auto !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* --------------------------------------------------------------------------
+   Headphone cue — plain working controls, to be redesigned with the new UI
+   -------------------------------------------------------------------------- */
+
+.cueToggle.is-on {
+  background: var(--green);
+}
+
+.shuffleChip {
+  gap: 6px;
+  margin-left: auto;
+  min-height: 32px;
+  color: var(--ink);
+  background: var(--yellow);
+  cursor: pointer;
+}
+
+.cueStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.cueStatus {
+  flex: 1 1 200px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cueBtn {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--shell);
+  font: 600 13px var(--font-ui);
+  cursor: pointer;
+}
+
+.cueBtn.is-main,
+.cueBtn[aria-pressed='true'] {
+  background: var(--green);
+}
+
+.cueBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cueBtn:focus-visible,
+.shuffleChip:focus-visible,
+.cuePanel :is(select, input):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.cuePanel {
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow: auto;
+  border: 2px solid var(--ink);
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--shell);
+  font-family: var(--font-ui);
+}
+
+.cuePanel::backdrop {
+  background: rgba(36, 33, 27, 0.5);
+}
+
+.cueBody {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.cueBody p,
+.cueTop h2 {
+  margin: 0;
+}
+
+.cueTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cueWays {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cueWays legend {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.cueField {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.cueField select {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--surface);
+  font: 500 16px var(--font-ui);
+}
+
+.cueHint {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.cueError {
+  padding: 10px 12px;
+  border: 1.5px solid var(--red);
+  border-radius: 10px;
+}
+
+.cueTests {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }

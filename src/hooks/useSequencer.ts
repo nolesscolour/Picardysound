@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioEngine } from '../audio/engine';
-import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
-import { countActiveTiles, type PatternSnapshot } from '../lib/state';
+import { ROWS, getInstrument, type Instrument } from '../data/instruments';
+import { cellOffset, cueCellOffset, layersHaveSound, type PlaybackLayers } from '../lib/layers';
+import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
 
 type Mode = 'stopped' | 'playing' | 'paused';
@@ -12,7 +13,9 @@ interface VisualEvent {
 }
 
 interface SequencerOptions {
-  getPattern: () => PatternSnapshot;
+  getLayers: () => PlaybackLayers;
+  /** Runs just before the first step of every bar is scheduled. */
+  onBar?: () => void;
   onEmpty: () => void;
   onBlocked?: () => void;
 }
@@ -56,23 +59,24 @@ function velocityFor(inst: Instrument, step: number): number {
   }
 }
 
-export function useSequencer({ getPattern, onEmpty, onBlocked }: SequencerOptions): SequencerApi {
+export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: SequencerOptions): SequencerApi {
   const engine = getAudioEngine();
   const [isPlaying, setIsPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(-1);
 
-  const getPatternRef = useRef(getPattern);
+  const getLayersRef = useRef(getLayers);
+  const onBarRef = useRef(onBar);
   const onEmptyRef = useRef(onEmpty);
   const onBlockedRef = useRef(onBlocked);
   useEffect(() => {
-    getPatternRef.current = getPattern;
+    getLayersRef.current = getLayers;
+    onBarRef.current = onBar;
     onEmptyRef.current = onEmpty;
     onBlockedRef.current = onBlocked;
   });
 
   const modeRef = useRef<Mode>('stopped');
-  const nextStepRef = useRef(0);
-  const nextTimeRef = useRef(0);
+  const clockRef = useRef<StepClock>({ step: 0, time: 0 });
   const queueRef = useRef<VisualEvent[]>([]);
   const cancelTickerRef = useRef<(() => void) | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -81,28 +85,32 @@ export function useSequencer({ getPattern, onEmpty, onBlocked }: SequencerOption
     if (modeRef.current !== 'playing') return;
     const ctx = engine.getContext();
     if (!ctx) return;
-    const pattern = getPatternRef.current();
-    const horizon = ctx.currentTime + 0.12;
+    const now = ctx.currentTime;
 
-    while (nextTimeRef.current < horizon) {
-      const step = nextStepRef.current % STEPS;
-      const stepDur = 60 / pattern.bpm / 4;
-      const scheduledTime = nextTimeRef.current;
+    runSteps(clockRef.current, now, now + 0.12, (step, time, late) => {
+      if (step === 0) onBarRef.current?.();
+      const layers = getLayersRef.current();
+      // Both mixes share the room's tempo; a draft tempo takes effect when it is dropped.
+      const stepDur = 60 / layers.live.bpm / 4;
+      if (late) return stepDur;
 
       for (let row = 0; row < ROWS; row++) {
-        if (pattern.rowMuted[row]) continue;
-        if (!pattern.tiles[row][step]) continue;
-        const override = pattern.cellPitch[row][step];
-        const offset = pattern.rowPitch[row] + (override ?? 0);
-        const inst = getInstrument(pattern.rowInstruments[row]);
-        engine.trigger(inst.kind, offset, scheduledTime, stepDur, velocityFor(inst, step));
+        const liveOffset = cellOffset(layers.live, row, step);
+        if (liveOffset !== null) {
+          const inst = getInstrument(layers.live.rowInstruments[row]);
+          engine.trigger(inst.kind, liveOffset, time, stepDur, velocityFor(inst, step), 'live');
+        }
+        const cueOffset = cueCellOffset(layers, row, step);
+        if (cueOffset !== null && layers.cue) {
+          const inst = getInstrument(layers.cue.rowInstruments[row]);
+          engine.trigger(inst.kind, cueOffset, time, stepDur, velocityFor(inst, step), 'cue');
+        }
       }
 
-      queueRef.current.push({ step, time: scheduledTime });
-      if (queueRef.current.length > 8) queueRef.current.splice(0, queueRef.current.length - 8);
-      nextStepRef.current += 1;
-      nextTimeRef.current += stepDur;
-    }
+      queueRef.current.push({ step, time });
+      if (queueRef.current.length > 16) queueRef.current.splice(0, queueRef.current.length - 16);
+      return stepDur;
+    });
   }, [engine]);
 
   const stopTicker = useCallback(() => {
@@ -121,7 +129,7 @@ export function useSequencer({ getPattern, onEmpty, onBlocked }: SequencerOption
     if (modeRef.current !== 'playing') return;
     const ctx = engine.getContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
+    const now = ctx.currentTime - engine.getSyncDelay();
     let latest = -1;
     while (queueRef.current.length > 0 && queueRef.current[0].time <= now + 0.022) {
       latest = queueRef.current.shift()!.step;
@@ -156,8 +164,7 @@ export function useSequencer({ getPattern, onEmpty, onBlocked }: SequencerOption
 
   const stop = useCallback(() => {
     modeRef.current = 'stopped';
-    nextStepRef.current = 0;
-    nextTimeRef.current = 0;
+    clockRef.current = { step: 0, time: 0 };
     stopTicker();
     stopAnimation();
     queueRef.current = [];
@@ -165,10 +172,10 @@ export function useSequencer({ getPattern, onEmpty, onBlocked }: SequencerOption
     setIsPlaying(false);
   }, [stopAnimation, stopTicker]);
 
-  const hasCells = useCallback(() => countActiveTiles(getPatternRef.current().tiles) > 0, []);
+  const hasNotes = useCallback(() => layersHaveSound(getLayersRef.current()), []);
 
   const startFromTop = useCallback(async (): Promise<boolean> => {
-    if (!hasCells()) {
+    if (!hasNotes()) {
       onEmptyRef.current();
       return false;
     }
@@ -182,15 +189,14 @@ export function useSequencer({ getPattern, onEmpty, onBlocked }: SequencerOption
     stopTicker();
     stopAnimation();
     queueRef.current = [];
-    nextStepRef.current = 0;
-    nextTimeRef.current = ctx.currentTime + 0.075;
+    clockRef.current = { step: 0, time: ctx.currentTime + 0.075 };
     beginPlaying();
     return true;
-  }, [beginPlaying, engine, hasCells, stopAnimation, stopTicker]);
+  }, [beginPlaying, engine, hasNotes, stopAnimation, stopTicker]);
 
   const resumeOrStart = useCallback(async (): Promise<boolean> => {
     if (modeRef.current === 'playing') return true;
-    if (!hasCells()) {
+    if (!hasNotes()) {
       onEmptyRef.current();
       stop();
       return false;
@@ -204,15 +210,14 @@ export function useSequencer({ getPattern, onEmpty, onBlocked }: SequencerOption
     if (!ctx) return false;
 
     if (modeRef.current === 'paused') {
-      nextTimeRef.current = ctx.currentTime + 0.07;
+      clockRef.current.time = ctx.currentTime + 0.07;
       beginPlaying();
     } else {
-      nextStepRef.current = 0;
-      nextTimeRef.current = ctx.currentTime + 0.075;
+      clockRef.current = { step: 0, time: ctx.currentTime + 0.075 };
       beginPlaying();
     }
     return true;
-  }, [beginPlaying, engine, hasCells, stop]);
+  }, [beginPlaying, engine, hasNotes, stop]);
 
   const toggle = useCallback(async () => {
     if (modeRef.current === 'playing') pause();

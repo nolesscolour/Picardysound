@@ -20,7 +20,7 @@ No linter is configured. `npm run build` is the type-check gate.
 - `src/components/Board.tsx` — standard 10×16 board and transposed board (10 columns × 16 steps) with row headers, note pills, `M` mute buttons, row inspector, roving tile focus.
 - `src/components/Controls.tsx` — `ControlDeck`: Tempo, Tune (Instrument/Tile scope knob, ± nudge buttons, Reset), Level (volume + master mute), Monitor (16 step LEDs). Knobs are SVG dials with overlaid native `<input type="range">` for pointer + keyboard accessibility.
 - `src/components/InstrumentPicker.tsx` — portal popover anchored to the row (bottom sheet ≤620px), stays open on selection for auditioning, includes mute toggle + Done, arrow/Home/End navigation, Tab trap, Esc close, focus restore. Muted rows do not audition.
-- `src/components/ToolsDrawer.tsx` — hamburger/gear drawer: Shuffle, Undo/Redo, Share loop, Clear tiles, Hover sounds switch, audio status, focus trap.
+- `src/components/ToolsDrawer.tsx` — hamburger drawer: Undo/Redo, Share loop, Headphone cue, Clear tiles, Hover sounds switch, audio status, focus trap.
 - `src/components/InfoModal.tsx` — field guide dialog (focus trap, Esc, backdrop close).
 - `src/data/instruments.ts` — 18 voices across `house` (kick, clap, hat, ohat, acid, organ, stab), `synth` (kalimba, bells, piano, guitar, pad, breath, drone, bass), `texture` (rain, shaker, rim). `ROWS = 10`, `DEFAULT_ROW_INSTRUMENTS = [kick, clap, hat, acid, organ, stab, kalimba, piano, rain, shaker]`, `DEFAULT_BPM = 106`, `PITCH_RANGE = 12`. Pitched voices use semitones; noise/texture voices treat offsets as filter-cutoff/tone steps.
 - `src/data/shuffle.ts` — instrument-aware shuffle generator (`stepsFor(kind)`), `generateShuffleSteps`, `patternFromShuffle`, `SHUFFLE_TEMPOS = [88, 96, 102, 106, 112, 118, 122]`. Shuffle keeps row voices, clears mutes + tuning, replaces tiles.
@@ -42,6 +42,16 @@ No linter is configured. `npm run build` is the type-check gate.
 - Deliberately removed from v1: focus timer/session, presets, chime, `formatCountdown`, `useFocusTimer`, `presets.ts`, `MobileDeck`, left tool rail. `coerceAppState` ignores legacy `presetId`/`durationMin`. Do not reintroduce them; tests assert their absence.
 - Share links are origin-relative (`window.location.origin + pathname + search + #p=…`).
 
+## Headphone cue (live / draft)
+
+- `engine.ts` has two buses: `live` (room) and `cue` (headphones), each a full mix with its own reverb and limiter. `trigger`/`triggerPreview` take a `bus` argument, default `live`. Master mute affects `live` only.
+- `hooks/useCue.ts` owns the state. Cue off: edits go straight to the room. Cue on: the edited pattern (undo history, autosave, share) is the draft, and `live` is a frozen copy until a drop. Drops commit in `onBar`, just before step 0 is scheduled. Both layers run at the live tempo.
+- `connectCue` must be called directly in a click and must call `setSinkId` before any `await`; Safari rejects it otherwise.
+- Room and headphones may never share a device. If headphones vanish, the cue goes silent; it must never fall through to the room.
+- `audio/outputs.ts` handles permission: `selectAudioOutput` in Firefox, a brief mic grant elsewhere (released immediately).
+- `lib/layers.ts` decides what each bus plays; `lib/stepClock.ts` advances time and flags steps missed during a stall so they are skipped, not burst. Both are pure and tested in `lib/cue.test.ts`.
+- `CuePanel`/`CueStrip` styling is a placeholder until the UI redesign.
+
 ## Audio arming rules
 
 - Browsers require a gesture. `engine.unlock()` is called on first pointer/key gesture globally, but any gesture targeting `.pulsePill` is excluded in the capture listener because the pulse pill handles unlocking in its own `onClick` (guarded by `pulseArmGuardRef` set on pointerdown/keydown capture). This prevents ARM double-firing as a mute.
@@ -52,7 +62,7 @@ No linter is configured. `npm run build` is the type-check gate.
 ## UI & responsive rules
 
 - Palette/tokens at top of `src/styles.css`: warm cream shell, ink `#24211b`, olive/yellow/red/green/coral chunky buttons with ink borders and hard offset shadows; tiles coloured per voice via `--row-color`. Dark `.controlDeck` with blue focus rings.
-- Top bar: brand mark + lowercase wordmark `grooveby` + "POCKET GROOVEBOX" tag; `EDIT ROW/TILE` scope pill; pulse pill; red stop; round black play; hamburger; GUIDE pill; gear. Both hamburger and gear open `ToolsDrawer`. `.brandName` is reduced at ≤620px (22px), ≤380px (19px, mark 30px) and short landscape (18px) because the wordmark is long — re-verify 320/390px widths if changing.
+- Top bar: brand mark + lowercase wordmark `grooveby` + "POCKET GROOVEBOX" tag; `EDIT ROW/TILE` scope pill; pulse pill; red stop; round black play; hamburger; GUIDE pill; headphones button (`.cueToggle`, opens `CuePanel`; hidden on narrow landscape, where the drawer has the same entry). Shuffle sits in `.stageHead`. `.brandName` is reduced at ≤620px (22px), ≤380px (19px, mark 30px) and short landscape (18px) because the wordmark is long — re-verify 320/390px widths if changing.
 - Board transposes via `useMediaQuery('(max-width: 860px) and (orientation: portrait), (max-width: 599px) and (orientation: landscape)')`. Transposed view has a row inspector with voice picker, mute, note readout; live pitch tuning happens in the deck's Tune module after selecting a header/row.
 - Picker becomes a bottom sheet at ≤620px; deck collapses to 2×2 grid on narrow screens; `@media (max-width: 380px)` compacts deck/top bar; `@media (max-height: 540px) and (orientation: landscape)` compacts the standard board so it fits above the fold at 844×390 and 667×375 (deck scrolls below); ≤599px landscape hides brand text and GUIDE pill.
 - Touch: pointer handling in `App.tsx` + `Board.tsx` distinguishes taps from swipes (vertical swipes scroll, never paint); top bar is sticky ≤620px. Keep this working if touching tile handlers.

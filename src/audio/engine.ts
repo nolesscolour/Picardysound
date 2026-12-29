@@ -1,4 +1,5 @@
 import { INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, type Instrument, type InstrumentKind } from '../data/instruments';
+import { SYSTEM_OUTPUT, listOutputs } from './outputs';
 import { clamp } from './theory';
 
 export interface AudioStatus {
@@ -10,6 +11,32 @@ interface Track {
   input: GainNode;
   send: GainNode;
 }
+
+/** `live` is the room. `cue` is the headphones. */
+export type Bus = 'live' | 'cue';
+
+export type CueRouting =
+  | { mode: 'devices'; roomId: string; headphonesId: string }
+  /** DJ splitter cable: cue on the left channel, room on the right, both mono. */
+  | { mode: 'split' };
+
+export type OutputLoss = 'headphones' | 'room';
+
+/** One complete mix with its own reverb and limiter, so the two never bleed. */
+interface Mix {
+  input: GainNode;
+  gain: GainNode;
+  delay: DelayNode;
+  tracks: Map<InstrumentKind, Track>;
+}
+
+/** Where a mix leaves the graph: the context's own output, or a media element pinned to a device. */
+interface Sink {
+  node: AudioNode;
+  element: HTMLAudioElement | null;
+}
+
+export const MAX_SYNC_MS = 400;
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -83,11 +110,17 @@ export function getAudioEngine(): AudioEngine {
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
-  private limiter!: DynamicsCompressorNode;
-  private masterGain!: GainNode;
-  private mixBus!: GainNode;
-  private reverbIn!: ConvolverNode;
-  private trackByKind = new Map<InstrumentKind, Track>();
+  private live: Mix | null = null;
+  private cue: Mix | null = null;
+  private impulse!: AudioBuffer;
+  private routing: CueRouting | null = null;
+  private sinks: Sink[] = [];
+  private routeNodes: AudioNode[] = [];
+  private cueAudible = false;
+  private cueVolume = 0.68;
+  private syncMs = 0;
+  private stopWatching: (() => void) | null = null;
+  private lossListeners = new Set<(loss: OutputLoss) => void>();
   private whiteNoise!: AudioBuffer;
   private pinkNoise!: AudioBuffer;
   private driveCurve: Float32Array<ArrayBuffer> = makeDriveCurve(1.8);
@@ -121,13 +154,66 @@ export class AudioEngine {
     return this.ctx;
   }
 
-  private applyMasterGain(smooth = true): void {
+  private levelFor(volume: number): number {
+    return Math.pow(clamp(volume, 0, 1), 1.45) * 1.05;
+  }
+
+  private applyGains(smooth = true): void {
     if (!this.ctx) return;
-    const target = this.muted ? 0 : Math.pow(clamp(this.volume, 0, 1), 1.45) * 1.05;
     const now = this.ctx.currentTime;
-    this.masterGain.gain.cancelScheduledValues(now);
-    if (smooth) this.masterGain.gain.setTargetAtTime(target, now, 0.025);
-    else this.masterGain.gain.setValueAtTime(target, now);
+    const apply = (mix: Mix | null, target: number) => {
+      if (!mix) return;
+      mix.gain.gain.cancelScheduledValues(now);
+      if (smooth) mix.gain.gain.setTargetAtTime(target, now, 0.025);
+      else mix.gain.gain.setValueAtTime(target, now);
+    };
+    // Master mute is for the room only; you can keep working in the headphones.
+    apply(this.live, this.muted ? 0 : this.levelFor(this.volume));
+    apply(this.cue, this.cueAudible ? this.levelFor(this.cueVolume) : 0);
+  }
+
+  private applySync(): void {
+    if (!this.ctx) return;
+    const seconds = this.routing?.mode === 'devices' ? this.syncMs / 1000 : 0;
+    const now = this.ctx.currentTime;
+    this.live?.delay.delayTime.setTargetAtTime(Math.max(0, seconds), now, 0.03);
+    this.cue?.delay.delayTime.setTargetAtTime(Math.max(0, -seconds), now, 0.03);
+  }
+
+  private createMix(ctx: AudioContext): Mix {
+    const input = ctx.createGain();
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -12;
+    limiter.knee.value = 14;
+    limiter.ratio.value = 7;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.22;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const delay = ctx.createDelay(MAX_SYNC_MS / 1000 + 0.1);
+    delay.delayTime.value = 0;
+
+    const reverbIn = ctx.createConvolver();
+    reverbIn.buffer = this.impulse;
+    const reverbReturn = ctx.createGain();
+    reverbReturn.gain.value = 0.85;
+
+    input.connect(limiter);
+    reverbIn.connect(reverbReturn).connect(limiter);
+    limiter.connect(gain).connect(delay);
+
+    const tracks = new Map(
+      INSTRUMENTS.map((inst) => {
+        const trackInput = ctx.createGain();
+        trackInput.gain.value = inst.level;
+        const send = ctx.createGain();
+        send.gain.value = inst.reverbSend;
+        trackInput.connect(input);
+        trackInput.connect(send).connect(reverbIn);
+        return [inst.kind, { input: trackInput, send }] as const;
+      }),
+    );
+    return { input, gain, delay, tracks };
   }
 
   private ensureGraph(): AudioContext {
@@ -140,49 +226,20 @@ export class AudioEngine {
     const ctx = new Ctor({ latencyHint: 'interactive' });
     this.ctx = ctx;
 
-    this.mixBus = ctx.createGain();
-    this.mixBus.gain.value = 1;
-
-    this.limiter = ctx.createDynamicsCompressor();
-    this.limiter.threshold.value = -12;
-    this.limiter.knee.value = 14;
-    this.limiter.ratio.value = 7;
-    this.limiter.attack.value = 0.004;
-    this.limiter.release.value = 0.22;
-
-    this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = 0;
+    this.impulse = makeImpulse(ctx, 2.7, 2.8);
+    this.live = this.createMix(ctx);
 
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 256;
     this.analyser.smoothingTimeConstant = 0.72;
     this.meterData = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
-
-    this.reverbIn = ctx.createConvolver();
-    this.reverbIn.buffer = makeImpulse(ctx, 2.7, 2.8);
-    const reverbReturn = ctx.createGain();
-    reverbReturn.gain.value = 0.85;
-
-    this.mixBus.connect(this.limiter);
-    this.reverbIn.connect(reverbReturn).connect(this.limiter);
-    this.limiter.connect(this.masterGain).connect(this.analyser).connect(ctx.destination);
+    this.live.gain.connect(this.analyser);
+    this.live.delay.connect(ctx.destination);
 
     this.whiteNoise = makeWhiteNoise(ctx, 2.2);
     this.pinkNoise = makePinkNoise(ctx, 2.2);
 
-    this.trackByKind = new Map(
-      INSTRUMENTS.map((inst) => {
-        const input = ctx.createGain();
-        input.gain.value = inst.level;
-        const send = ctx.createGain();
-        send.gain.value = inst.reverbSend;
-        input.connect(this.mixBus);
-        input.connect(send).connect(this.reverbIn);
-        return [inst.kind, { input, send }] as const;
-      }),
-    );
-
-    this.applyMasterGain(false);
+    this.applyGains(false);
     ctx.onstatechange = () => {
       const running = ctx.state === 'running';
       if (running !== this.unlocked) {
@@ -219,13 +276,13 @@ export class AudioEngine {
 
   setVolume(value: number): void {
     this.volume = clamp(value, 0, 1);
-    this.applyMasterGain();
+    this.applyGains();
   }
 
   setMuted(muted: boolean): void {
     if (this.muted === muted) return;
     this.muted = muted;
-    this.applyMasterGain();
+    this.applyGains();
     this.emit();
   }
 
@@ -239,17 +296,184 @@ export class AudioEngine {
     return clamp(rms * 5.5, 0, 1);
   }
 
+  /* ----------------------------- outputs ----------------------------- */
+
+  /** Called when a connected output disappears. */
+  onOutputLost(listener: (loss: OutputLoss) => void): () => void {
+    this.lossListeners.add(listener);
+    return () => {
+      this.lossListeners.delete(listener);
+    };
+  }
+
+  setCueVolume(value: number): void {
+    this.cueVolume = clamp(value, 0, 1);
+    this.applyGains();
+  }
+
+  /** Positive delays the room (late headphones); negative delays the headphones. */
+  setSync(ms: number): void {
+    this.syncMs = clamp(ms, -MAX_SYNC_MS, MAX_SYNC_MS);
+    this.applySync();
+  }
+
+  /** How far what you hear trails the audio clock, so the playhead can match. */
+  getSyncDelay(): number {
+    return this.routing?.mode === 'devices' ? Math.abs(this.syncMs) / 1000 : 0;
+  }
+
+  /**
+   * Must run directly inside a click: Safari refuses setSinkId after an await,
+   * so every setSinkId call is made before anything here is awaited.
+   */
+  async connectCue(routing: CueRouting): Promise<void> {
+    if (routing.mode === 'devices' && routing.roomId === routing.headphonesId) {
+      throw new Error('Pick two different outputs, or the room will hear your cue.');
+    }
+    const ctx = this.ensureGraph();
+    const opened: Sink[] = [];
+    try {
+      const pending: Promise<unknown>[] = [ctx.resume()];
+      if (routing.mode === 'devices') {
+        for (const id of [routing.roomId, routing.headphonesId]) {
+          const { sink, ready } = this.openSink(ctx, id);
+          opened.push(sink);
+          pending.push(ready);
+        }
+      }
+      await Promise.all(pending);
+    } catch (error) {
+      opened.forEach((sink) => this.closeSink(sink));
+      throw error;
+    }
+
+    this.clearRoute();
+    this.cue ??= this.createMix(ctx);
+    const live = this.live!;
+    if (routing.mode === 'devices') {
+      live.delay.connect(opened[0].node);
+      this.cue.delay.connect(opened[1].node);
+      this.sinks = opened;
+    } else {
+      const merger = ctx.createChannelMerger(2);
+      const mono = (from: AudioNode, channel: number) => {
+        const node = ctx.createGain();
+        node.channelCount = 1;
+        node.channelCountMode = 'explicit';
+        from.connect(node);
+        node.connect(merger, 0, channel);
+        this.routeNodes.push(node);
+      };
+      mono(this.cue.delay, 0);
+      mono(live.delay, 1);
+      merger.connect(ctx.destination);
+      this.routeNodes.push(merger);
+    }
+    this.routing = routing;
+    this.cueAudible = true;
+    this.applyGains();
+    this.applySync();
+    if (routing.mode === 'devices') await this.watchDevices(routing);
+  }
+
+  disconnectCue(): void {
+    if (!this.ctx || !this.live) return;
+    this.clearRoute();
+    this.live.delay.connect(this.ctx.destination);
+    this.applyGains();
+    this.applySync();
+  }
+
+  private openSink(ctx: AudioContext, deviceId: string): { sink: Sink; ready: Promise<unknown> } {
+    if (deviceId === SYSTEM_OUTPUT) return { sink: { node: ctx.destination, element: null }, ready: Promise.resolve() };
+    const node = ctx.createMediaStreamDestination();
+    const element = new Audio();
+    element.setAttribute('playsinline', '');
+    element.srcObject = node.stream;
+    const switched = element.setSinkId(deviceId);
+    return { sink: { node, element }, ready: switched.then(() => element.play()) };
+  }
+
+  private closeSink(sink: Sink): void {
+    if (!sink.element) return;
+    sink.element.pause();
+    sink.element.srcObject = null;
+  }
+
+  private clearRoute(): void {
+    this.stopWatching?.();
+    this.stopWatching = null;
+    this.live?.delay.disconnect();
+    this.cue?.delay.disconnect();
+    this.routeNodes.forEach((node) => node.disconnect());
+    this.routeNodes = [];
+    this.sinks.forEach((sink) => this.closeSink(sink));
+    this.sinks = [];
+    this.routing = null;
+    this.cueAudible = false;
+  }
+
+  private async watchDevices(routing: { roomId: string; headphonesId: string }): Promise<void> {
+    const media = navigator.mediaDevices;
+    if (!media?.addEventListener) return;
+    let baseline: Set<string>;
+    try {
+      baseline = new Set((await listOutputs()).map((d) => d.id));
+    } catch {
+      return;
+    }
+    if (this.routing !== routing) return;
+    const check = async () => {
+      const present = new Set((await listOutputs().catch(() => [])).map((d) => d.id));
+      if (this.routing !== routing) return;
+      // Some browsers hide devices once the grant ends. Only trust ids we could see at connect time.
+      const gone = (id: string) => baseline.has(id) && !present.has(id);
+      if (gone(routing.headphonesId)) {
+        baseline.delete(routing.headphonesId);
+        this.silenceCue();
+        this.lossListeners.forEach((listener) => listener('headphones'));
+      }
+      if (gone(routing.roomId)) {
+        baseline.delete(routing.roomId);
+        this.live!.delay.disconnect();
+        this.live!.delay.connect(this.ctx!.destination);
+        this.lossListeners.forEach((listener) => listener('room'));
+      }
+    };
+    const handler = () => void check();
+    media.addEventListener('devicechange', handler);
+    this.stopWatching = () => media.removeEventListener('devicechange', handler);
+  }
+
+  /** Headphones vanished: the cue goes silent. It must never fall through to the room. */
+  private silenceCue(): void {
+    this.cue?.delay.disconnect();
+    this.cueAudible = false;
+    this.applyGains(false);
+  }
+
   /** Audition a voice immediately. Returns true if a note was actually scheduled. */
-  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9): boolean {
-    if (!this.ctx || this.ctx.state !== 'running' || this.muted) return false;
-    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity);
+  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9, bus: Bus = 'live'): boolean {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.isAudible(bus)) return false;
+    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity, bus);
     return true;
   }
 
-  trigger(kind: InstrumentKind, offset: number, when: number, stepDur: number, velocity = 1): void {
-    if (!this.ctx || this.muted) return;
+  private isAudible(bus: Bus): boolean {
+    return bus === 'live' ? !this.muted : this.cueAudible;
+  }
+
+  trigger(
+    kind: InstrumentKind,
+    offset: number,
+    when: number,
+    stepDur: number,
+    velocity = 1,
+    bus: Bus = 'live',
+  ): void {
+    if (!this.ctx || !this.isAudible(bus)) return;
     const inst = getInstrument(kind);
-    const track = this.trackByKind.get(inst.kind);
+    const track = (bus === 'live' ? this.live : this.cue)?.tracks.get(inst.kind);
     if (!track) return;
     const ctx = this.ctx;
     const t = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);

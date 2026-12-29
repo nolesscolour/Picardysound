@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react';
-import { CircleHelp, Menu, Pause, Play, Settings, Square } from 'lucide-react';
+import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Square } from 'lucide-react';
 import { Board, TransposedBoard, type Cell } from './components/Board';
 import { ControlDeck, type PitchScope } from './components/Controls';
+import { CuePanel } from './components/CuePanel';
+import { CueStrip } from './components/CueStrip';
 import { InfoModal } from './components/InfoModal';
 import { InstrumentPicker } from './components/InstrumentPicker';
 import { ToolsDrawer } from './components/ToolsDrawer';
-import { getAudioEngine, type AudioStatus } from './audio/engine';
+import { getAudioEngine, type AudioStatus, type Bus, type OutputLoss } from './audio/engine';
 import { clamp } from './audio/theory';
 import { STEPS, getInstrument, type InstrumentKind } from './data/instruments';
 import { generateShuffleSteps, pickShuffleBpm } from './data/shuffle';
+import { useCue } from './hooks/useCue';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePatternHistory } from './hooks/usePatternHistory';
 import { useSequencer } from './hooks/useSequencer';
+import { layersHaveSound } from './lib/layers';
 import {
   BPM_MAX,
   BPM_MIN,
@@ -116,6 +120,7 @@ export default function App() {
   const [pitchScope, setPitchScope] = useState<PitchScope>('row');
   const [infoOpen, setInfoOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [cueOpen, setCueOpen] = useState(false);
   const [pickerRow, setPickerRow] = useState<number | null>(null);
   const pickerAnchorRef = useRef<HTMLElement | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
@@ -130,6 +135,25 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
+
+  const cue = useCue({
+    draftRef: patternRef,
+    draft: pattern,
+    selectedRow: selection.row,
+    onDropped: useCallback(() => notify('Dropped — the room hears your edits.'), [notify]),
+    onLost: useCallback(
+      (loss: OutputLoss) =>
+        notify(
+          loss === 'headphones'
+            ? 'Headphones disconnected. The room is still playing.'
+            : 'Room output disconnected. Switched to the system default.',
+        ),
+      [notify],
+    ),
+  });
+  const cueOn = cue.mode !== 'off';
+  const previewBusRef = useRef<Bus>('live');
+  previewBusRef.current = cueOn ? 'cue' : 'live';
 
   useEffect(() => engine.subscribe(() => setAudio(engine.getStatus())), [engine]);
   useEffect(() => {
@@ -195,7 +219,7 @@ export default function App() {
 
   const playNow = useCallback(
     (kind: InstrumentKind, offset: number, velocity: number) => {
-      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity);
+      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity, previewBusRef.current);
       if (ok) {
         lastPreviewRef.current = { key: `${kind}:${offset.toFixed(3)}`, at: performance.now() };
       }
@@ -272,24 +296,27 @@ export default function App() {
 
   /* ----------------------------- sequencer ----------------------------- */
 
-  const notifyEmpty = useCallback(() => notify('Paint a tile first — then press play.'), [notify]);
+  const notifyEmpty = useCallback(() => notify('Nothing to play yet. Paint a tile or unmute a row.'), [notify]);
   const notifyBlocked = useCallback(
     () => notify('Audio is blocked by the browser. Tap the page once, then try again.'),
     [notify],
   );
-  const getPattern = useCallback(() => patternRef.current, []);
-  const sequencer = useSequencer({ getPattern, onEmpty: notifyEmpty, onBlocked: notifyBlocked });
+  const sequencer = useSequencer({
+    getLayers: cue.getLayers,
+    onBar: cue.onBar,
+    onEmpty: notifyEmpty,
+    onBlocked: notifyBlocked,
+  });
   const { isPlaying, playhead, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
 
   // If every sounding tile disappears or gets muted while playing, pause cleanly.
   useEffect(() => {
     if (!isPlaying) return;
-    const hasSoundingRow = pattern.tiles.some((row, rowIndex) => !pattern.rowMuted[rowIndex] && row.some(Boolean));
-    if (!hasSoundingRow) {
+    if (!layersHaveSound(cue.getLayers())) {
       pauseSequencer();
       notify('Loop paused — no unmuted notes left.');
     }
-  }, [isPlaying, notify, pattern.rowMuted, pattern.tiles, pauseSequencer]);
+  }, [cue.getLayers, cue.live, cue.solo, isPlaying, notify, pattern.rowMuted, pattern.tiles, pauseSequencer, selection.row]);
 
   /* ----------------------------- derived pitch context ----------------------------- */
 
@@ -584,7 +611,6 @@ export default function App() {
     applyPattern(next);
     setSelection(firstActiveCell(next));
     setPitchScope('row');
-    setToolsOpen(false);
     notify(`Fresh loop shuffled — ${bpm} BPM, row voices kept.`);
   };
 
@@ -615,6 +641,22 @@ export default function App() {
     redo();
   };
 
+  const handleRevertToLive = () => {
+    if (!cue.live) return;
+    endGesture();
+    applyPattern(cue.live);
+    notify('Back to the live loop. Undo restores your edits.');
+  };
+
+  const handleCueTest = (bus: Bus) => {
+    void engine.unlock().then((ok) => {
+      if (ok && !engine.triggerPreview('bells', 0, 0.2, 0.9, bus) && bus === 'live') {
+        notify('The room is muted. Press MUTED to unmute it.');
+      }
+    });
+  };
+
+  const closeCue = useCallback(() => setCueOpen(false), []);
   const closeInfo = useCallback(() => setInfoOpen(false), []);
   const closeTools = useCallback(() => setToolsOpen(false), []);
 
@@ -661,7 +703,7 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (infoOpen || toolsOpen || pickerRow !== null) return;
+      if (infoOpen || toolsOpen || cueOpen || pickerRow !== null) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const tag = target?.tagName;
       const isTextEntry =
@@ -702,6 +744,10 @@ export default function App() {
         setMuted((current) => !current);
         return;
       }
+      if (event.key.toLowerCase() === 'd' && cueOn && !mod && !event.altKey && !event.repeat) {
+        if (cue.isDirty || cue.armed) cue.drop(isPlaying);
+        return;
+      }
       if (event.key === '?') {
         event.preventDefault();
         setInfoOpen(true);
@@ -709,7 +755,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [endGesture, infoOpen, pickerRow, redo, togglePlayback, toolsOpen, undo]);
+  }, [cue, cueOn, cueOpen, endGesture, infoOpen, isPlaying, pickerRow, redo, togglePlayback, toolsOpen, undo]);
 
   useEffect(() => {
     return () => {
@@ -851,17 +897,28 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className="tbBtn iconBtn gearBtn"
-                onClick={() => setToolsOpen(true)}
-                aria-label="Open tools and preferences"
+                className={`tbBtn iconBtn cueToggle ${cueOn ? 'is-on' : ''}`}
+                onClick={() => setCueOpen(true)}
+                aria-label={cueOn ? 'Headphone cue is on. Open cue settings' : 'Set up headphone cue'}
                 aria-haspopup="dialog"
-                aria-expanded={toolsOpen}
-                title="Tools & preferences"
+                aria-expanded={cueOpen}
+                title="Headphone cue"
               >
-                <Settings size={19} aria-hidden="true" />
+                <Headphones size={19} aria-hidden="true" />
               </button>
             </div>
           </header>
+
+          {cueOn && (
+            <CueStrip
+              cue={cue}
+              draftBpm={pattern.bpm}
+              isPlaying={isPlaying}
+              rowName={selectedInst.name}
+              onRevert={handleRevertToLive}
+              onOpenPanel={() => setCueOpen(true)}
+            />
+          )}
 
           <main className="stage">
             <header className="stageHead">
@@ -869,6 +926,15 @@ export default function App() {
                 <h1>Tiles</h1>
                 <span className="stageSub">10 voices · 16 steps · 4 beats</span>
               </div>
+              <button
+                type="button"
+                className="statChip shuffleChip"
+                onClick={handleShuffle}
+                title="Make a new groove with your current voices"
+              >
+                <Dices size={14} aria-hidden="true" />
+                Shuffle
+              </button>
               <div className="stageStats" aria-live="polite">
                 <span className="statChip">
                   {activeCount} {activeCount === 1 ? 'note' : 'notes'}
@@ -949,7 +1015,6 @@ export default function App() {
           hoverSound={hoverSound}
           audioUnlocked={audio.unlocked}
           muted={muted}
-          onShuffle={handleShuffle}
           onClear={handleClear}
           onUndo={handleUndo}
           onRedo={handleRedo}
@@ -957,9 +1022,15 @@ export default function App() {
           onShare={() => {
             void handleShare();
           }}
+          onOpenCue={() => {
+            setToolsOpen(false);
+            setCueOpen(true);
+          }}
           onClose={closeTools}
         />
       )}
+
+      {cueOpen && <CuePanel cue={cue} onTest={handleCueTest} onClose={closeCue} />}
 
       {infoOpen && <InfoModal onClose={closeInfo} />}
 

@@ -1,3 +1,4 @@
+import { CHORD_MODES, SCALES, isChordMode, isScaleId, type ChordMode, type ScaleId } from '../audio/harmony';
 import { clamp } from '../audio/theory';
 import {
   DEFAULT_BPM,
@@ -6,12 +7,18 @@ import {
   PITCH_RANGE,
   ROWS,
   STEPS,
-  getInstrument,
   isInstrumentKind,
   type InstrumentKind,
 } from '../data/instruments';
 
-export const STORAGE_KEY = 'grooveby-state-v2';
+export const STORAGE_KEY = 'picardy-state-v3';
+/** Loops saved before the rename. Read once, never written. */
+export const LEGACY_STORAGE_KEY = 'grooveby-state-v2';
+/** A loop is 1, 2 or 4 bars of 16 steps. */
+export const BAR_CHOICES = [1, 2, 4] as const;
+export const SWING_MIN = 50;
+export const SWING_MAX = 75;
+const DEFAULT_KEY = 9; // A
 export const BPM_MIN = 50;
 export const BPM_MAX = 128;
 export const DEFAULT_VOLUME = 0.68;
@@ -37,6 +44,30 @@ export interface PatternSnapshot {
   rowInstruments: InstrumentKind[];
   rowMuted: boolean[];
   bpm: number;
+  /** 50 is straight, 75 is the heaviest shuffle. */
+  swing: number;
+  /** 0 = C … 11 = B. */
+  key: number;
+  scale: ScaleId;
+  chord: ChordMode;
+}
+
+/** Settings older loops never had, chosen so they sound exactly as they did. */
+const LEGACY_FEEL = { swing: SWING_MIN, key: DEFAULT_KEY, scale: 'free', chord: 'match' } as const;
+
+export function stepsIn(pattern: Pick<PatternSnapshot, 'tiles'>): number {
+  return pattern.tiles[0].length;
+}
+
+export function barsIn(pattern: Pick<PatternSnapshot, 'tiles'>): number {
+  return stepsIn(pattern) / STEPS;
+}
+
+/** Growing repeats what is already there, so the loop never gains silent bars. Shrinking trims the end. */
+export function withBars(pattern: PatternSnapshot, bars: number): PatternSnapshot {
+  const from = stepsIn(pattern);
+  const resize = <T>(cells: T[]) => Array.from({ length: bars * STEPS }, (_, step) => cells[step % from]);
+  return { ...pattern, tiles: pattern.tiles.map(resize), cellPitch: pattern.cellPitch.map(resize) };
 }
 
 export interface AppState extends PatternSnapshot {
@@ -44,8 +75,12 @@ export interface AppState extends PatternSnapshot {
   hoverSound: boolean;
 }
 
-function emptyTable<T>(fill: () => T): T[][] {
-  return Array.from({ length: ROWS }, () => Array.from({ length: STEPS }, fill));
+function isBarCount(value: number): boolean {
+  return (BAR_CHOICES as readonly number[]).includes(value);
+}
+
+function clampSwing(value: number): number {
+  return Math.round(clamp(value, SWING_MIN, SWING_MAX));
 }
 
 function clampBpm(value: number): number {
@@ -57,11 +92,14 @@ export interface PatternOptions {
   muted?: boolean[];
   rowPitch?: number[];
   cellPitch?: (number | null)[][];
+  bars?: number;
+  feel?: Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>;
 }
 
 export function patternFromSteps(stepsByRow: number[][], bpm: number, options: PatternOptions = {}): PatternSnapshot {
+  const length = (options.bars ?? 1) * STEPS;
   const tiles = Array.from({ length: ROWS }, (_, row) =>
-    Array.from({ length: STEPS }, (_, step) => (stepsByRow[row] ?? []).includes(step)),
+    Array.from({ length }, (_, step) => (stepsByRow[row] ?? []).includes(step)),
   );
   const rowInstruments = Array.from({ length: ROWS }, (_, row) => {
     const candidate = options.instruments?.[row];
@@ -70,13 +108,14 @@ export function patternFromSteps(stepsByRow: number[][], bpm: number, options: P
   const rowMuted = Array.from({ length: ROWS }, (_, row) => options.muted?.[row] === true);
   const rowPitch = Array.from({ length: ROWS }, (_, row) => options.rowPitch?.[row] ?? 0);
   const cellPitch = Array.from({ length: ROWS }, (_, row) =>
-    Array.from({ length: STEPS }, (_, step) => options.cellPitch?.[row]?.[step] ?? null),
+    Array.from({ length }, (_, step) => options.cellPitch?.[row]?.[step] ?? null),
   );
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm: clampBpm(bpm) };
+  const { swing, key, scale, chord } = options.feel ?? LEGACY_FEEL;
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm: clampBpm(bpm), swing, key, scale, chord };
 }
 
 export function createDefaultPattern(): PatternSnapshot {
-  return patternFromSteps(DEFAULT_STEPS, DEFAULT_BPM);
+  return patternFromSteps(DEFAULT_STEPS, DEFAULT_BPM, { feel: { ...LEGACY_FEEL, scale: 'minor' } });
 }
 
 export function createDefaultState(): AppState {
@@ -92,17 +131,19 @@ export function patternFromShuffle(base: PatternSnapshot, stepsByRow: number[][]
   return patternFromSteps(stepsByRow, bpm, {
     instruments: base.rowInstruments,
     muted: base.rowMuted.map(() => false),
+    bars: barsIn(base),
+    feel: base,
   });
 }
 
 export function clonePattern(snapshot: PatternSnapshot): PatternSnapshot {
   return {
+    ...snapshot,
     tiles: snapshot.tiles.map((row) => [...row]),
     rowPitch: [...snapshot.rowPitch],
     cellPitch: snapshot.cellPitch.map((row) => [...row]),
     rowInstruments: [...snapshot.rowInstruments],
     rowMuted: [...snapshot.rowMuted],
-    bpm: snapshot.bpm,
   };
 }
 
@@ -134,9 +175,12 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const candidate = raw as Partial<Record<keyof PatternSnapshot, unknown>>;
   if (!Array.isArray(candidate.tiles) || candidate.tiles.length !== ROWS) return null;
 
+  const length: number = Array.isArray(candidate.tiles[0]) ? candidate.tiles[0].length : 0;
+  if (!isBarCount(length / STEPS)) return null;
+
   const tiles: boolean[][] = [];
   for (const rawRow of candidate.tiles) {
-    if (!Array.isArray(rawRow) || rawRow.length !== STEPS) return null;
+    if (!Array.isArray(rawRow) || rawRow.length !== length) return null;
     tiles.push(rawRow.map((cell) => Boolean(cell)));
   }
 
@@ -146,7 +190,7 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const rawCellPitch = Array.isArray(candidate.cellPitch) ? candidate.cellPitch : [];
   const cellPitch = Array.from({ length: ROWS }, (_, row) => {
     const rawRow = Array.isArray(rawCellPitch[row]) ? rawCellPitch[row] : [];
-    return Array.from({ length: STEPS }, (_, step) => {
+    return Array.from({ length }, (_, step) => {
       const value = coerceOffset(rawRow[step]);
       return value === 0 ? null : value;
     });
@@ -163,7 +207,12 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
 
   const bpm = isFiniteNumber(candidate.bpm) ? clampBpm(candidate.bpm) : DEFAULT_BPM;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm };
+  const swing = isFiniteNumber(candidate.swing) ? clampSwing(candidate.swing) : LEGACY_FEEL.swing;
+  const key = isFiniteNumber(candidate.key) ? Math.round(clamp(candidate.key, 0, 11)) : LEGACY_FEEL.key;
+  const scale = isScaleId(candidate.scale) ? candidate.scale : LEGACY_FEEL.scale;
+  const chord = isChordMode(candidate.chord) ? candidate.chord : LEGACY_FEEL.chord;
+
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, swing, key, scale, chord };
 }
 
 export function coerceAppState(raw: unknown): AppState | null {
@@ -178,7 +227,7 @@ export function coerceAppState(raw: unknown): AppState | null {
 export function loadStoredState(): AppState | null {
   try {
     if (typeof window === 'undefined') return null;
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return null;
     return coerceAppState(JSON.parse(raw));
   } catch {
@@ -199,8 +248,15 @@ export function saveStoredState(state: AppState): void {
 /* Share links — compact binary payload encoded as base64url in #p=   */
 /* ------------------------------------------------------------------ */
 
-export const SHARE_VERSION = 2;
-export const MIN_SHARE_BYTES = 2 + ROWS + ROWS * 2 + ROWS + 2 + 1; // version, bpm, tuning, tiles, voices, mutes, override count
+export const SHARE_VERSION = 3;
+/** Version 2 had one bar and no feel settings. Links made with it must keep opening. */
+const LEGACY_SHARE_VERSION = 2;
+
+/** Bytes before the tile overrides, for a loop of `bars` bars. */
+export function shareHeaderBytes(bars: number): number {
+  // version, bpm, swing, key, scale, chord, bars, tuning, tiles, voices, mutes, override count (2)
+  return 7 + ROWS + ROWS * 2 * bars + ROWS + 2 + 2;
+}
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -230,18 +286,24 @@ function instrumentIndex(kind: InstrumentKind): number {
 }
 
 export function encodeShare(snapshot: PatternSnapshot): string {
-  const bytes: number[] = [SHARE_VERSION, clampBpm(snapshot.bpm)];
+  const length = stepsIn(snapshot);
+  const bytes: number[] = [
+    SHARE_VERSION,
+    clampBpm(snapshot.bpm),
+    clampSwing(snapshot.swing),
+    snapshot.key,
+    Math.max(0, SCALES.findIndex((scale) => scale.id === snapshot.scale)),
+    Math.max(0, CHORD_MODES.findIndex((mode) => mode.id === snapshot.chord)),
+    barsIn(snapshot),
+  ];
   snapshot.rowPitch.forEach((value) => bytes.push(clamp(Math.round(value), -PITCH_RANGE, PITCH_RANGE) + 12));
 
   for (let row = 0; row < ROWS; row++) {
-    let low = 0;
-    let high = 0;
-    for (let step = 0; step < STEPS; step++) {
-      if (!snapshot.tiles[row][step]) continue;
-      if (step < 8) low |= 1 << step;
-      else high |= 1 << (step - 8);
+    for (let start = 0; start < length; start += 8) {
+      let packed = 0;
+      for (let bit = 0; bit < 8; bit++) if (snapshot.tiles[row][start + bit]) packed |= 1 << bit;
+      bytes.push(packed);
     }
-    bytes.push(low, high);
   }
 
   for (let row = 0; row < ROWS; row++) bytes.push(instrumentIndex(snapshot.rowInstruments[row]));
@@ -254,69 +316,78 @@ export function encodeShare(snapshot: PatternSnapshot): string {
 
   const overrides: Array<[number, number, number]> = [];
   for (let row = 0; row < ROWS; row++) {
-    for (let step = 0; step < STEPS; step++) {
+    for (let step = 0; step < length; step++) {
       const value = snapshot.cellPitch[row][step];
       if (value !== null && value !== 0) {
         overrides.push([row, step, clamp(Math.round(value), -PITCH_RANGE, PITCH_RANGE) + 12]);
       }
     }
   }
-  bytes.push(overrides.length);
+  bytes.push(overrides.length & 0xff, overrides.length >> 8);
   overrides.forEach(([row, step, encoded]) => bytes.push(row, step, encoded));
   return toBase64Url(new Uint8Array(bytes));
 }
 
 export function decodeShare(token: string): PatternSnapshot | null {
   const bytes = fromBase64Url(token);
-  if (!bytes || bytes.length < MIN_SHARE_BYTES) return null;
-  if (bytes[0] !== SHARE_VERSION) return null;
+  if (!bytes || bytes.length < 2) return null;
+  const version = bytes[0];
+  if (version !== SHARE_VERSION && version !== LEGACY_SHARE_VERSION) return null;
 
-  const bpm = clamp(bytes[1], BPM_MIN, BPM_MAX);
-  let cursor = 2;
-  const rowPitch = Array.from({ length: ROWS }, () => {
-    const offset = clamp(bytes[cursor++] - 12, -PITCH_RANGE, PITCH_RANGE);
-    return Object.is(offset, -0) ? 0 : offset;
-  });
+  // Reads past the end return -1, which every check below rejects.
+  let cursor = 1;
+  const next = () => (cursor < bytes.length ? bytes[cursor++] : -1);
 
-  const tiles: boolean[][] = [];
-  for (let row = 0; row < ROWS; row++) {
-    const low = bytes[cursor++];
-    const high = bytes[cursor++];
-    tiles.push(
-      Array.from({ length: STEPS }, (_, step) =>
-        step < 8 ? Boolean(low & (1 << step)) : Boolean(high & (1 << (step - 8))),
-      ),
-    );
+  const bpm = clamp(next(), BPM_MIN, BPM_MAX);
+  let bars = 1;
+  let feel: Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'> = { ...LEGACY_FEEL };
+  if (version === SHARE_VERSION) {
+    const swing = clampSwing(next());
+    const key = next();
+    const scale = SCALES[next()];
+    const chord = CHORD_MODES[next()];
+    bars = next();
+    if (key < 0 || key > 11 || !scale || !chord || !isBarCount(bars)) return null;
+    feel = { swing, key, scale: scale.id, chord: chord.id };
   }
+  const length = bars * STEPS;
+  const wideCount = version === SHARE_VERSION;
+  const header = wideCount ? shareHeaderBytes(bars) : 2 + ROWS * 4 + 3;
+  if (bytes.length < header) return null;
+
+  const rowPitch = Array.from({ length: ROWS }, () => clamp(next() - 12, -PITCH_RANGE, PITCH_RANGE));
+
+  const tiles = Array.from({ length: ROWS }, () => {
+    const packed = Array.from({ length: length / 8 }, next);
+    return Array.from({ length }, (_, step) => Boolean(packed[step >> 3] & (1 << (step & 7))));
+  });
 
   const rowInstruments: InstrumentKind[] = [];
   for (let row = 0; row < ROWS; row++) {
-    const index = bytes[cursor++];
+    const index = next();
     if (index >= INSTRUMENTS.length) return null;
-    rowInstruments.push(getInstrument(INSTRUMENTS[index].kind).kind);
+    rowInstruments.push(INSTRUMENTS[index].kind);
   }
 
-  const lowMute = bytes[cursor++];
-  const highMute = bytes[cursor++];
-  const muteBits = lowMute | (highMute << 8);
+  const muteBits = next() | (next() << 8);
   if (muteBits >> ROWS !== 0) return null;
   const rowMuted = Array.from({ length: ROWS }, (_, row) => Boolean(muteBits & (1 << row)));
 
-  const overrideCount = bytes[cursor++];
-  if (overrideCount > ROWS * STEPS) return null;
-  if (bytes.length !== MIN_SHARE_BYTES + overrideCount * 3) return null;
+  const overrideCount = wideCount ? next() | (next() << 8) : next();
+  if (overrideCount > ROWS * length) return null;
+  if (bytes.length !== header + overrideCount * 3) return null;
 
-  const cellPitch: (number | null)[][] = emptyTable<number | null>(() => null);
+  const cellPitch: (number | null)[][] = Array.from({ length: ROWS }, () => Array<number | null>(length).fill(null));
   for (let i = 0; i < overrideCount; i++) {
-    const row = bytes[cursor++];
-    const step = bytes[cursor++];
-    const offset = clamp(bytes[cursor++] - 12, -PITCH_RANGE, PITCH_RANGE);
-    if (row >= ROWS || step >= STEPS) return null;
+    const row = next();
+    const step = next();
+    const offset = clamp(next() - 12, -PITCH_RANGE, PITCH_RANGE);
+    if (row >= ROWS || step >= length) return null;
     // A zero offset means "no override"; keep the invariant that overrides are non-zero.
     cellPitch[row][step] = offset === 0 ? null : offset;
   }
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, ...feel };
 }
 
 export function shareTokenFromHash(hash: string): string | null {

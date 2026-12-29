@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Square } from 'lucide-react';
+import { BarNav } from './components/BarNav';
 import { Board, TransposedBoard, type Cell } from './components/Board';
 import { ControlDeck, type PitchScope } from './components/Controls';
 import { CuePanel } from './components/CuePanel';
@@ -10,16 +11,17 @@ import { InstrumentPicker } from './components/InstrumentPicker';
 import { ToolsDrawer } from './components/ToolsDrawer';
 import { getAudioEngine, type AudioStatus, type Bus, type OutputLoss } from './audio/engine';
 import { clamp } from './audio/theory';
-import { STEPS, getInstrument, type InstrumentKind } from './data/instruments';
+import { PITCH_RANGE, STEPS, getInstrument, type InstrumentKind } from './data/instruments';
 import { generateShuffleSteps, pickShuffleBpm } from './data/shuffle';
 import { useCue } from './hooks/useCue';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePatternHistory } from './hooks/usePatternHistory';
 import { useSequencer } from './hooks/useSequencer';
-import { layersHaveSound } from './lib/layers';
+import { layersHaveSound, nextOffset, resolveNote, type PlayedNote } from './lib/layers';
 import {
   BPM_MAX,
   BPM_MIN,
+  barsIn,
   countActiveTiles,
   countAllPitchEdits,
   createDefaultState,
@@ -29,6 +31,8 @@ import {
   patternFromShuffle,
   saveStoredState,
   shareTokenFromHash,
+  stepsIn,
+  withBars,
   type AppState,
   type PatternSnapshot,
 } from './lib/state';
@@ -42,14 +46,8 @@ interface BootState {
 }
 
 function patternOf(state: AppState): PatternSnapshot {
-  return {
-    tiles: state.tiles,
-    rowPitch: state.rowPitch,
-    cellPitch: state.cellPitch,
-    rowInstruments: state.rowInstruments,
-    rowMuted: state.rowMuted,
-    bpm: state.bpm,
-  };
+  const { volume: _volume, hoverSound: _hoverSound, ...pattern } = state;
+  return pattern;
 }
 
 function readBootState(): BootState {
@@ -116,7 +114,12 @@ export default function App() {
   const hoverSoundRef = useRef(hoverSound);
   hoverSoundRef.current = hoverSound;
   const [muted, setMuted] = useState(false);
-  const [selection, setSelection] = useState<Cell>(() => firstActiveCell(boot.pattern));
+  const [rawSelection, setSelection] = useState<Cell>(() => firstActiveCell(boot.pattern));
+  // Undo or a shorter loop can remove the bar that was selected.
+  const loopSteps = stepsIn(pattern);
+  const selection: Cell = { row: rawSelection.row, step: rawSelection.step % loopSteps };
+  const currentBar = Math.floor(selection.step / STEPS);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [pitchScope, setPitchScope] = useState<PitchScope>('row');
   const [infoOpen, setInfoOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -218,8 +221,8 @@ export default function App() {
   const lastHoverFireRef = useRef(0);
 
   const playNow = useCallback(
-    (kind: InstrumentKind, offset: number, velocity: number) => {
-      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity, previewBusRef.current);
+    (kind: InstrumentKind, { offset, chord }: PlayedNote, velocity: number) => {
+      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity, previewBusRef.current, chord);
       if (ok) {
         lastPreviewRef.current = { key: `${kind}:${offset.toFixed(3)}`, at: performance.now() };
       }
@@ -235,12 +238,12 @@ export default function App() {
         const current = patternRef.current;
         if (current.rowMuted[row]) return;
         const kind = current.rowInstruments[row];
-        const offset = current.rowPitch[row] + (current.cellPitch[row][step] ?? 0);
-        const key = `${kind}:${offset.toFixed(3)}`;
+        const note = resolveNote(current, row, step);
+        const key = `${kind}:${note.offset.toFixed(3)}`;
         const now = performance.now();
         const last = lastPreviewRef.current;
         if (key === last.key && now - last.at < 100) return;
-        playNow(kind, offset, explicitVelocity ?? (current.tiles[row][step] ? 0.9 : 0.78));
+        playNow(kind, note, explicitVelocity ?? (current.tiles[row][step] ? 0.9 : 0.78));
       }, delay);
     },
     [playNow],
@@ -254,11 +257,11 @@ export default function App() {
         const current = patternRef.current;
         if (current.rowMuted[row]) return;
         const kind = current.rowInstruments[row];
-        const offset = current.rowPitch[row];
-        const key = `${kind}:${offset.toFixed(3)}`;
+        const note = resolveNote(current, row, null);
+        const key = `${kind}:${note.offset.toFixed(3)}`;
         const now = performance.now();
         if (key === lastPreviewRef.current.key && now - lastPreviewRef.current.at < 90) return;
-        playNow(kind, offset, 0.9);
+        playNow(kind, note, 0.9);
       }, delay);
     },
     [playNow],
@@ -274,14 +277,14 @@ export default function App() {
         const current = patternRef.current;
         if (current.rowMuted[row]) return;
         const kind = current.rowInstruments[row];
-        const offset = current.rowPitch[row] + (current.cellPitch[row][step] ?? 0);
-        const key = `${kind}:${offset.toFixed(3)}`;
+        const note = resolveNote(current, row, step);
+        const key = `${kind}:${note.offset.toFixed(3)}`;
         const now = performance.now();
         const last = lastPreviewRef.current;
         if (key === last.key && now - last.at < 650) return;
         if (now - lastHoverFireRef.current < 80) return;
         lastHoverFireRef.current = now;
-        playNow(kind, offset, current.tiles[row][step] ? 0.88 : 0.76);
+        playNow(kind, note, current.tiles[row][step] ? 0.88 : 0.76);
       }, 125);
     },
     [engine, playNow],
@@ -317,6 +320,8 @@ export default function App() {
       notify('Loop paused — no unmuted notes left.');
     }
   }, [cue.getLayers, cue.live, cue.solo, isPlaying, notify, pattern.rowMuted, pattern.tiles, pauseSequencer, selection.row]);
+
+  const loopPlayhead = playhead < 0 ? -1 : playhead % loopSteps;
 
   /* ----------------------------- derived pitch context ----------------------------- */
 
@@ -414,7 +419,7 @@ export default function App() {
     selectTile(row, step, 'auto');
     beginGesture();
     const targetValue = !patternRef.current.tiles[row][step];
-    const visited = new Set<number>([row * STEPS + step]);
+    const visited = new Set<number>([row * loopSteps + step]);
     const applyCell = (nextRow: number, nextStep: number) => {
       applyPattern((current) => withTile(current, nextRow, nextStep, targetValue), { history: false });
       if (targetValue) triggerEffective(nextRow, nextStep, 25);
@@ -435,7 +440,7 @@ export default function App() {
       const nextRow = Number(element.dataset.row);
       const nextStep = Number(element.dataset.step);
       if (!Number.isInteger(nextRow) || !Number.isInteger(nextStep)) return;
-      const id = nextRow * STEPS + nextStep;
+      const id = nextRow * loopSteps + nextStep;
       if (drag.visited.has(id)) return;
       drag.visited.add(id);
       selectTile(nextRow, nextStep, 'auto');
@@ -475,7 +480,7 @@ export default function App() {
   const handleScopeChange = (scope: PitchScope) => setPitchScope(scope);
 
   const handlePitchChange = (raw: number) => {
-    const value = clamp(Math.round(raw), -12, 12);
+    const value = clamp(Math.round(raw), -PITCH_RANGE, PITCH_RANGE);
     const { row, step } = selection;
     const scope = pitchScope;
     applyPattern(
@@ -500,7 +505,12 @@ export default function App() {
     });
   };
 
-  const handlePitchNudge = (delta: number) => handlePitchChange(activeScopeOffset + delta);
+  // With a scale on, one press moves to the next note in the scale, not a semitone that snaps back.
+  const handlePitchNudge = (delta: number) => {
+    const step = pitchScope === 'row' ? null : selection.step;
+    const value = nextOffset(patternRef.current, selection.row, step, delta > 0 ? 1 : -1, PITCH_RANGE);
+    if (value !== null) handlePitchChange(value);
+  };
   const handlePitchReset = () => {
     if (activeScopeOffset !== 0) handlePitchChange(0);
   };
@@ -574,6 +584,35 @@ export default function App() {
     applyPattern((current) => (current.bpm === bpm ? current : { ...current, bpm }), { coalesce: 'bpm' });
   };
 
+  const handleFeelChange = (patch: Partial<Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>>) => {
+    endGesture();
+    applyPattern((current) => ({ ...current, ...patch }), { coalesce: 'swing' in patch ? 'swing' : undefined });
+  };
+
+  const handleLoopLength = (bars: number) => {
+    endGesture();
+    const before = barsIn(patternRef.current);
+    if (bars === before) return;
+    applyPattern((current) => withBars(current, bars));
+    notify(bars > before ? 'Loop repeated to fill the new bars.' : 'Loop shortened. Undo brings the bars back.');
+  };
+
+  const handleSelectBar = (bar: number) => setSelection({ row: selection.row, step: bar * STEPS + (selection.step % STEPS) });
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      notify('This browser would not go full screen.');
+    }
+  }, [notify]);
+  useEffect(() => {
+    const sync = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+
   const handleVolumeChange = (value: number) => setVolume(clamp(value, 0, 1));
   const handleMuteToggle = () => setMuted((current) => !current);
   const handleHoverToggle = () => {
@@ -605,7 +644,7 @@ export default function App() {
   const handleShuffle = () => {
     endGesture();
     const base = patternRef.current;
-    const steps = generateShuffleSteps(base.rowInstruments);
+    const steps = generateShuffleSteps(base.rowInstruments, barsIn(base));
     const bpm = pickShuffleBpm();
     const next = patternFromShuffle(base, steps, bpm);
     applyPattern(next);
@@ -748,6 +787,10 @@ export default function App() {
         if (cue.isDirty || cue.armed) cue.drop(isPlaying);
         return;
       }
+      if (event.key.toLowerCase() === 'f' && !mod && !event.altKey && document.fullscreenEnabled) {
+        void toggleFullscreen();
+        return;
+      }
       if (event.key === '?') {
         event.preventDefault();
         setInfoOpen(true);
@@ -755,7 +798,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cue, cueOn, cueOpen, endGesture, infoOpen, isPlaying, pickerRow, redo, togglePlayback, toolsOpen, undo]);
+  }, [cue, cueOn, cueOpen, endGesture, infoOpen, isPlaying, pickerRow, redo, toggleFullscreen, togglePlayback, toolsOpen, undo]);
 
   useEffect(() => {
     return () => {
@@ -768,7 +811,8 @@ export default function App() {
 
   const boardProps = {
     pattern,
-    playhead,
+    playhead: loopPlayhead,
+    barStart: currentBar * STEPS,
     selection,
     pickerRow,
     onTilePointerDown: handleTilePointerDown,
@@ -794,7 +838,7 @@ export default function App() {
       <div className="app">
         <div className="device">
           <header className="topBar">
-            <div className="brand" aria-label="Grooveby — pocket groovebox">
+            <div className="brand" aria-label="Picardysound — pocket groovebox">
               <span className="brandMark" aria-hidden="true">
                 <i />
                 <i />
@@ -802,8 +846,7 @@ export default function App() {
                 <i />
               </span>
               <span className="brandText">
-                <span className="brandName">grooveby</span>
-                <span className="brandTag">pocket groovebox</span>
+                <span className="brandName">picardysound</span>
               </span>
             </div>
 
@@ -924,8 +967,15 @@ export default function App() {
             <header className="stageHead">
               <div className="stageTitle">
                 <h1>Tiles</h1>
-                <span className="stageSub">10 voices · 16 steps · 4 beats</span>
+                <span className="stageSub">{pattern.tiles.length} voices · {loopSteps} steps</span>
               </div>
+              <BarNav
+                bars={barsIn(pattern)}
+                current={currentBar}
+                playing={loopPlayhead < 0 ? -1 : Math.floor(loopPlayhead / STEPS)}
+                onSelect={handleSelectBar}
+                onLength={handleLoopLength}
+              />
               <button
                 type="button"
                 className="statChip shuffleChip"
@@ -964,10 +1014,7 @@ export default function App() {
             tileOffset={tileOffset}
             activeScopeOffset={activeScopeOffset}
             effectiveOffset={effectiveOffset}
-            isPlaying={isPlaying}
-            playhead={playhead}
-            activeCount={activeCount}
-            mutedCount={mutedCount}
+            heardOffset={resolveNote(pattern, selection.row, pitchScope === 'row' ? null : selection.step).offset}
             muted={muted}
             volume={volume}
             onPitchChange={handlePitchChange}
@@ -979,21 +1026,11 @@ export default function App() {
             onBpmChange={handleBpmChange}
             onBpmGestureStart={beginGesture}
             onBpmGestureEnd={endGesture}
+            onFeelChange={handleFeelChange}
             onVolumeChange={handleVolumeChange}
             onMuteToggle={handleMuteToggle}
           />
         </div>
-
-        <footer className="footnote">
-          <span>Autosaved on this device</span>
-          <span className="footDot" aria-hidden="true">
-            ·
-          </span>
-          <span>Built for looping, not rushing</span>
-          <span className="footRight">
-            <kbd>?</kbd> field guide
-          </span>
-        </footer>
       </div>
 
       {pickerRow !== null && (
@@ -1022,6 +1059,8 @@ export default function App() {
           onShare={() => {
             void handleShare();
           }}
+          isFullscreen={isFullscreen}
+          onFullscreen={() => void toggleFullscreen()}
           onOpenCue={() => {
             setToolsOpen(false);
             setCueOpen(true);

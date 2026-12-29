@@ -9,6 +9,10 @@ type Updater = (current: PatternSnapshot) => PatternSnapshot;
 export function patternKey(pattern: PatternSnapshot): string {
   return [
     pattern.bpm,
+    pattern.swing,
+    pattern.key,
+    pattern.scale,
+    pattern.chord,
     pattern.rowInstruments.join(','),
     pattern.rowMuted.map((muted) => (muted ? '1' : '0')).join(''),
     pattern.rowPitch.join(','),

@@ -6,12 +6,14 @@ import {
   createDefaultState,
   decodeShare,
   encodeShare,
-  MIN_SHARE_BYTES,
   patternFromShuffle,
   patternFromSteps,
   shareTokenFromHash,
   SHARE_VERSION,
+  shareHeaderBytes,
   STORAGE_KEY,
+  LEGACY_STORAGE_KEY,
+  withBars,
   type PatternSnapshot,
 } from './state';
 import { DEFAULT_BPM, DEFAULT_ROW_INSTRUMENTS, INSTRUMENTS, ROWS, STEPS } from '../data/instruments';
@@ -25,12 +27,18 @@ function baseShareBytes(): number[] {
   return [
     SHARE_VERSION,
     80,
+    50, // swing
+    9, // key
+    0, // scale
+    0, // chord
+    1, // bars
     ...Array<number>(ROWS).fill(12),
     ...Array<number>(ROWS * 2).fill(0),
     ...Array<number>(ROWS).fill(0),
     0,
     0,
-    1,
+    1, // override count, two bytes
+    0,
     ...Array<number>(3).fill(12),
   ];
 }
@@ -93,8 +101,7 @@ describe('share codec', () => {
 
     const legacy = baseShareBytes();
     legacy[0] = 1;
-    legacy.splice(32, ROWS);
-    expect(decodeShare(toToken(legacy))).toBeNull();
+        expect(decodeShare(toToken(legacy))).toBeNull();
   });
 
   it('never encodes zero-valued tile overrides', () => {
@@ -109,31 +116,62 @@ describe('share codec', () => {
   });
 
   it('rejects unknown voices, stray mute bits, bad overrides and wrong lengths', () => {
-    expect(MIN_SHARE_BYTES).toBe(2 + ROWS * 4 + 3);
-    expect(baseShareBytes()).toHaveLength(MIN_SHARE_BYTES + 3);
+    const header = shareHeaderBytes(1);
+    expect(baseShareBytes()).toHaveLength(header + 3);
+    expect(decodeShare(toToken([...baseShareBytes().slice(0, header), 0, 0, 13]))).not.toBeNull();
 
     const badVoice = baseShareBytes();
-    badVoice[32] = INSTRUMENTS.length;
+    badVoice[37] = INSTRUMENTS.length;
     expect(decodeShare(toToken(badVoice))).toBeNull();
 
     const strayMute = baseShareBytes();
-    strayMute[43] = 4; // bit 10 does not belong to any of the 10 rows
+    strayMute[48] = 4; // bit 10 does not belong to any of the 10 rows
     expect(decodeShare(toToken(strayMute))).toBeNull();
 
     const badRow = baseShareBytes();
-    badRow[45] = ROWS;
+    badRow[51] = ROWS;
     expect(decodeShare(toToken(badRow))).toBeNull();
 
     const badStep = baseShareBytes();
-    badStep[46] = STEPS;
+    badStep[52] = STEPS;
     expect(decodeShare(toToken(badStep))).toBeNull();
 
     const badCount = baseShareBytes();
-    badCount[44] = ROWS * STEPS + 1;
+    badCount[49] = ROWS * STEPS + 1;
     expect(decodeShare(toToken(badCount))).toBeNull();
 
-    const short = baseShareBytes().slice(0, MIN_SHARE_BYTES);
+    const short = baseShareBytes().slice(0, header);
     expect(decodeShare(toToken(short))).toBeNull();
+  });
+
+  it('round-trips a four-bar loop with feel settings and more than 255 tile overrides', () => {
+    const base = withBars(createDefaultState(), 4);
+    const pattern: PatternSnapshot = {
+      ...patternFromShuffle(base, [[0, 63]], 100),
+      swing: 62,
+      key: 3,
+      scale: 'dorian',
+      chord: 'picardy',
+      cellPitch: base.cellPitch.map((row, r) => row.map((_, s) => (r < 5 ? (s % 12) + 1 : null))),
+    };
+    expect(decodeShare(encodeShare(pattern))).toEqual(pattern);
+  });
+
+  it('still opens version 2 links, sounding as they did', () => {
+    const v2 = [2, 92, ...Array<number>(ROWS).fill(12), 0x11, 0x11, ...Array<number>(18).fill(0), ...Array<number>(ROWS).fill(0), 1, 0, 1, 0, 4, 15];
+    const decoded = decodeShare(toToken(v2));
+    expect(decoded?.tiles[0].flatMap((on, step) => (on ? [step] : []))).toEqual([0, 4, 8, 12]);
+    expect(decoded?.cellPitch[0][4]).toBe(3);
+    expect(decoded?.rowMuted[0]).toBe(true);
+    expect(decoded).toMatchObject({ bpm: 92, swing: 50, scale: 'free', chord: 'match' });
+  });
+
+  it('rejects unknown keys, scales, chords and bar counts', () => {
+    for (const [index, value] of [[3, 12], [4, 99], [5, 99], [6, 3]]) {
+      const bytes = baseShareBytes();
+      bytes[index] = value;
+      expect(decodeShare(toToken(bytes))).toBeNull();
+    }
   });
 
   it('reads the share token from the hash', () => {
@@ -239,7 +277,8 @@ describe('storage coercion', () => {
     expect(coerceAppState({ ...state, tiles: state.tiles.map((row) => row.slice(0, 15)) })).toBeNull();
   });
 
-  it('exposes a stable v2 storage key', () => {
-    expect(STORAGE_KEY).toBe('grooveby-state-v2');
+  it('saves under the new name and still knows the old one', () => {
+    expect(STORAGE_KEY).toBe('picardy-state-v3');
+    expect(LEGACY_STORAGE_KEY).toBe('grooveby-state-v2');
   });
 });

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Grooveby — pocket groovebox
+   Picardysound — pocket groovebox
    Warm cream toy-device shell, chunky top-bar controls, dark rotary deck.
    ========================================================================== */
 
@@ -3738,4 +3738,235 @@ kbd {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   Full-window layout: the instrument is the page, not a card on it
+   -------------------------------------------------------------------------- */
+
+:root {
+  --label-w: clamp(264px, 19vw, 340px);
+}
+
+.app {
+  max-width: none;
+  min-height: 100dvh;
+  padding: 0;
+  gap: 0;
+}
+
+.device {
+  flex: 1;
+  min-height: 0;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Tall enough to show everything at once: rows share whatever height is left. */
+@media (min-width: 861px) and (min-height: 660px) {
+  .board {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .tileRow {
+    flex: 1 1 28px;
+    min-height: 28px;
+    align-items: stretch;
+  }
+
+  .rowLabel,
+  .tile {
+    height: auto;
+  }
+
+  .rowPick {
+    align-self: stretch;
+    height: auto;
+  }
+
+  .rowName {
+    font-size: clamp(12.5px, 1vw, 18px);
+  }
+
+  .rowTag {
+    font-size: clamp(8.5px, 0.65vw, 12px);
+  }
+
+  .notePill {
+    font-size: clamp(10px, 0.75vw, 13px);
+  }
+
+  .stepNum {
+    font-size: clamp(9.5px, 0.75vw, 13px);
+  }
+}
+
+.barNav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.barNav + .shuffleChip {
+  margin-left: 0;
+}
+
+.barTabs {
+  display: flex;
+  gap: 4px;
+}
+
+.barTab,
+.barLength {
+  height: 32px;
+  border: 1.5px solid var(--ink);
+  border-radius: 9px;
+  color: var(--ink);
+  background: var(--surface);
+  font: 600 12px var(--font-ui);
+  cursor: pointer;
+}
+
+.barTab {
+  width: 32px;
+  padding: 0;
+}
+
+.barTab[aria-pressed='true'] {
+  color: var(--shell);
+  background: var(--ink);
+}
+
+.barTab.is-now {
+  box-shadow: 0 0 0 3px var(--yellow);
+}
+
+.barLength {
+  padding: 0 6px;
+}
+
+.swingField,
+.keyFields label {
+  display: grid;
+  gap: 4px;
+  color: var(--panel-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.swingField {
+  margin-top: 6px;
+  white-space: nowrap;
+}
+
+.swingField input {
+  width: 100%;
+  min-width: 84px;
+  max-width: 150px;
+  margin: 0;
+  accent-color: var(--yellow);
+}
+
+.mod-key {
+  grid-area: auto;
+}
+
+.keyFields {
+  display: grid;
+  grid-template-columns: minmax(58px, 0.5fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.keyFields .is-wide {
+  grid-column: 1 / -1;
+}
+
+.keyFields select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid var(--panel-line);
+  border-radius: 8px;
+  color: var(--panel-text);
+  background: #2b2926;
+  font: 600 13px var(--font-ui);
+}
+
+.keyFields select:disabled {
+  opacity: 0.45;
+}
+
+@media (max-width: 760px) {
+  .mod-key {
+    grid-column: 1 / -1;
+  }
+
+  .stageHead {
+    flex-wrap: wrap;
+  }
+
+  .stageSub {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .barTab,
+  .barLength,
+  .shuffleChip,
+  .keyFields select {
+    min-height: 40px;
+    font-size: 16px;
+  }
+
+  .shuffleChip {
+    font-size: 11px;
+  }
+
+  .barTab {
+    width: 40px;
+  }
+}
+
+.brandName {
+  line-height: 1.1;
+}
+
+
+
+/* Where the deck wraps, keep the key controls on one line. */
+@media (min-width: 721px) and (max-width: 1080px), (max-height: 540px) and (orientation: landscape) {
+  .keyFields {
+    grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .keyFields .is-wide {
+    grid-column: auto;
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .mod-key {
+    grid-column: 1 / -1;
+    margin-top: 10px;
+    border-left: 0 !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .swingField input {
+    min-width: 0;
+    max-width: 68px;
+  }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioEngine } from '../audio/engine';
-import { ROWS, getInstrument, type Instrument } from '../data/instruments';
-import { cellOffset, cueCellOffset, layersHaveSound, type PlaybackLayers } from '../lib/layers';
+import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
+import { cellNote, cueCellNote, layersHaveSound, swingDelay, type PlaybackLayers } from '../lib/layers';
 import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
 
@@ -22,6 +22,7 @@ interface SequencerOptions {
 
 export interface SequencerApi {
   isPlaying: boolean;
+  /** Steps since the loop started, not wrapped to the loop length. -1 when stopped. */
   playhead: number;
   /** Start from step 0 (restarts if already playing). Returns true if playback started. */
   startFromTop: () => Promise<boolean>;
@@ -88,22 +89,38 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
     const now = ctx.currentTime;
 
     runSteps(clockRef.current, now, now + 0.12, (step, time, late) => {
-      if (step === 0) onBarRef.current?.();
+      if (step % STEPS === 0) onBarRef.current?.();
       const layers = getLayersRef.current();
       // Both mixes share the room's tempo; a draft tempo takes effect when it is dropped.
       const stepDur = 60 / layers.live.bpm / 4;
       if (late) return stepDur;
 
       for (let row = 0; row < ROWS; row++) {
-        const liveOffset = cellOffset(layers.live, row, step);
-        if (liveOffset !== null) {
+        const live = cellNote(layers.live, row, step);
+        if (live !== null) {
           const inst = getInstrument(layers.live.rowInstruments[row]);
-          engine.trigger(inst.kind, liveOffset, time, stepDur, velocityFor(inst, step), 'live');
+          engine.trigger(
+            inst.kind,
+            live.offset,
+            time + swingDelay(step, stepDur, layers.live.swing),
+            stepDur,
+            velocityFor(inst, step),
+            'live',
+            live.chord,
+          );
         }
-        const cueOffset = cueCellOffset(layers, row, step);
-        if (cueOffset !== null && layers.cue) {
+        const cue = cueCellNote(layers, row, step);
+        if (cue !== null && layers.cue) {
           const inst = getInstrument(layers.cue.rowInstruments[row]);
-          engine.trigger(inst.kind, cueOffset, time, stepDur, velocityFor(inst, step), 'cue');
+          engine.trigger(
+            inst.kind,
+            cue.offset,
+            time + swingDelay(step, stepDur, layers.cue.swing),
+            stepDur,
+            velocityFor(inst, step),
+            'cue',
+            cue.chord,
+          );
         }
       }
 

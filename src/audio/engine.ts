@@ -453,9 +453,9 @@ export class AudioEngine {
   }
 
   /** Audition a voice immediately. Returns true if a note was actually scheduled. */
-  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9, bus: Bus = 'live'): boolean {
+  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9, bus: Bus = 'live', chord?: number[]): boolean {
     if (!this.ctx || this.ctx.state !== 'running' || !this.isAudible(bus)) return false;
-    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity, bus);
+    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity, bus, chord);
     return true;
   }
 
@@ -470,6 +470,7 @@ export class AudioEngine {
     stepDur: number,
     velocity = 1,
     bus: Bus = 'live',
+    chord?: number[],
   ): void {
     if (!this.ctx || !this.isAudible(bus)) return;
     const inst = getInstrument(kind);
@@ -500,7 +501,7 @@ export class AudioEngine {
           this.voiceOrgan(out, inst, offset, t, velocity, stepDur);
           break;
         case 'stab':
-          this.voiceStab(out, inst, offset, t, velocity, stepDur);
+          this.voiceStab(out, inst, offset, t, velocity, stepDur, chord);
           break;
         case 'rim':
           this.voiceRim(out, inst, offset, t, velocity);
@@ -818,6 +819,7 @@ export class AudioEngine {
     t: number,
     velocity: number,
     stepDur: number,
+    chord: number[] = [0, 3, 7, 10],
   ): void {
     const ctx = this.ctx!;
     const f = frequencyFor(inst, offset);
@@ -831,11 +833,9 @@ export class AudioEngine {
     const amp = this.sustainGain(ctx, t, 0.33 * velocity, 0.006, 0.16, 0.46, t + gate, 0.18);
     filter.connect(amp.node).connect(out);
 
-    // Minor-seventh chord: minor third, fifth, minor seventh over the root.
-    const intervals = [1, 1.189207, 1.498307, 1.781797];
     const sources: AudioScheduledSourceNode[] = [];
-    intervals.forEach((ratio, index) => {
-      const osc = this.tone(ctx, 'sawtooth', f * ratio, index % 2 === 0 ? -6 : 6);
+    chord.forEach((semitones, index) => {
+      const osc = this.tone(ctx, 'sawtooth', f * 2 ** (semitones / 12), index % 2 === 0 ? -6 : 6);
       const gain = ctx.createGain();
       gain.gain.value = 0.2;
       osc.connect(gain).connect(filter);

@@ -1,5 +1,3 @@
-import { STEPS } from '../data/instruments';
-
 /** Steps older than this are dropped; replaying them would fire a burst of stacked notes. */
 export const LATE_STEP_TOLERANCE = 0.03;
 
@@ -23,7 +21,7 @@ export function runSteps(
 ): void {
   while (clock.time < horizon) {
     const late = clock.time < now - LATE_STEP_TOLERANCE;
-    const duration = emit(clock.step % STEPS, clock.time, late);
+    const duration = emit(clock.step, clock.time, late);
     if (!(duration > 0)) return;
     clock.step += 1;
     clock.time += duration;

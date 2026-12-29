@@ -9,8 +9,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'],
       manifest: {
-        name: 'Grooveby — Pocket Groovebox',
-        short_name: 'Grooveby',
+        name: 'Picardysound — Pocket Groovebox',
+        short_name: 'Picardysound',
         description:
           'Paint a loop on a 16-step tile grid. Swap voices per row, audition house kit and soft synths, tune notes, and share the beat.',
         theme_color: '#f7efdf',

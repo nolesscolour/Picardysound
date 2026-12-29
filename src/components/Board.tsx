@@ -2,7 +2,8 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as 
 import { ChevronDown } from 'lucide-react';
 import { ROWS, STEPS, getInstrument, noteFor } from '../data/instruments';
 import { formatSigned } from '../audio/theory';
-import type { PatternSnapshot } from '../lib/state';
+import { resolveNote } from '../lib/layers';
+import { stepsIn, type PatternSnapshot } from '../lib/state';
 
 export interface Cell {
   row: number;
@@ -11,7 +12,10 @@ export interface Cell {
 
 interface BoardProps {
   pattern: PatternSnapshot;
+  /** Position inside this loop, or -1. */
   playhead: number;
+  /** First step of the bar on screen. */
+  barStart: number;
   selection: Cell;
   pickerRow: number | null;
   onTilePointerDown: (event: ReactPointerEvent<HTMLButtonElement>, row: number, step: number) => void;
@@ -26,6 +30,11 @@ interface BoardProps {
 
 const BEATS = [0, 1, 2, 3];
 
+/** The note a row or tile really plays, after the key and scale are applied. */
+function heardNote(pattern: PatternSnapshot, row: number, step: number | null): string {
+  return noteFor(getInstrument(pattern.rowInstruments[row]), resolveNote(pattern, row, step).offset);
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
@@ -36,9 +45,11 @@ function tileLabel(pattern: PatternSnapshot, row: number, step: number): string 
   const override = pattern.cellPitch[row][step];
   const isOn = pattern.tiles[row][step];
   const parts = [
-    `${inst.name}, step ${step + 1}`,
+    stepsIn(pattern) > STEPS
+      ? `${inst.name}, bar ${Math.floor(step / STEPS) + 1}, step ${(step % STEPS) + 1}`
+      : `${inst.name}, step ${step + 1}`,
     isOn ? 'on' : 'off',
-    `sounds ${noteFor(inst, rowOffset + (override ?? 0))}`,
+    `sounds ${heardNote(pattern, row, step)}`,
   ];
   if (rowOffset !== 0) parts.push(`instrument tune ${formatSigned(rowOffset)}`);
   if (override !== null) parts.push(`tile tune ${formatSigned(override)}`);
@@ -60,6 +71,7 @@ function tileClass(pattern: PatternSnapshot, playhead: number, selection: Cell, 
 export function Board({
   pattern,
   playhead,
+  barStart,
   selection,
   pickerRow,
   onTilePointerDown,
@@ -79,7 +91,7 @@ export function Board({
         nextStep = Math.max(0, step - 1);
         break;
       case 'ArrowRight':
-        nextStep = Math.min(STEPS - 1, step + 1);
+        nextStep = Math.min(stepsIn(pattern) - 1, step + 1);
         break;
       case 'ArrowUp':
         nextRow = Math.max(0, row - 1);
@@ -88,10 +100,10 @@ export function Board({
         nextRow = Math.min(ROWS - 1, row + 1);
         break;
       case 'Home':
-        nextStep = 0;
+        nextStep = barStart;
         break;
       case 'End':
-        nextStep = STEPS - 1;
+        nextStep = barStart + STEPS - 1;
         break;
       default:
         return;
@@ -111,13 +123,13 @@ export function Board({
           {BEATS.map((beat) => (
             <div className="beatGroup" key={beat}>
               {[0, 1, 2, 3].map((offset) => {
-                const step = beat * 4 + offset;
+                const step = barStart + beat * 4 + offset;
                 return (
                   <span
                     key={step}
                     className={`stepNum ${offset === 0 ? 'is-downbeat' : ''} ${playhead === step ? 'is-now' : ''}`}
                   >
-                    {pad2(step + 1)}
+                    {pad2((step % STEPS) + 1)}
                   </span>
                 );
               })}
@@ -129,7 +141,7 @@ export function Board({
       {Array.from({ length: ROWS }, (_, row) => {
         const inst = getInstrument(pattern.rowInstruments[row]);
         const rowOffset = pattern.rowPitch[row];
-        const tunedNote = noteFor(inst, rowOffset);
+        const tunedNote = heardNote(pattern, row, null);
         const isPitchRow = selection.row === row;
         const isMuted = pattern.rowMuted[row];
         return (
@@ -188,7 +200,7 @@ export function Board({
               {BEATS.map((beat) => (
                 <div className="beatGroup" key={beat}>
                   {[0, 1, 2, 3].map((offset) => {
-                    const step = beat * 4 + offset;
+                    const step = barStart + beat * 4 + offset;
                     const isOn = pattern.tiles[row][step];
                     const override = pattern.cellPitch[row][step];
                     return (
@@ -232,6 +244,7 @@ export function Board({
 export function TransposedBoard({
   pattern,
   playhead,
+  barStart,
   selection,
   pickerRow,
   onTilePointerDown,
@@ -257,13 +270,13 @@ export function TransposedBoard({
         nextStep = Math.max(0, step - 1);
         break;
       case 'ArrowDown':
-        nextStep = Math.min(STEPS - 1, step + 1);
+        nextStep = Math.min(stepsIn(pattern) - 1, step + 1);
         break;
       case 'Home':
-        nextStep = 0;
+        nextStep = barStart;
         break;
       case 'End':
-        nextStep = STEPS - 1;
+        nextStep = barStart + STEPS - 1;
         break;
       default:
         return;
@@ -279,7 +292,7 @@ export function TransposedBoard({
   const selectedInst = getInstrument(pattern.rowInstruments[selectedRow]);
   const selectedMuted = pattern.rowMuted[selectedRow];
   const selectedOffset = pattern.rowPitch[selectedRow];
-  const selectedNote = noteFor(selectedInst, selectedOffset);
+  const selectedNote = heardNote(pattern, selectedRow, null);
 
   return (
     <div className="board board-t" role="group" aria-label="Tile sequencer — instruments are columns, steps are rows">
@@ -324,7 +337,7 @@ export function TransposedBoard({
             const inst = getInstrument(pattern.rowInstruments[row]);
             const rowOffset = pattern.rowPitch[row];
             const muted = pattern.rowMuted[row];
-            const tunedNote = noteFor(inst, rowOffset).replace(' kHz', 'k').replace(' Hz', '');
+            const tunedNote = heardNote(pattern, row, null).replace(' kHz', 'k').replace(' Hz', '');
             return (
               <button
                 type="button"
@@ -336,7 +349,7 @@ export function TransposedBoard({
                 }`}
                 onClick={() => onSelectRow(row)}
                 aria-pressed={selection.row === row}
-                aria-label={`Select ${inst.name} on row ${row + 1} for tuning. Base sound ${noteFor(inst, rowOffset)}${
+                aria-label={`Select ${inst.name} on row ${row + 1} for tuning. Base sound ${heardNote(pattern, row, null)}${
                   rowOffset !== 0 ? `, instrument tune ${formatSigned(rowOffset)}` : ''
                 }${muted ? ', muted' : ''}`}
                 title={`${inst.name}${muted ? ' (muted)' : ''} · ${tunedNote}`}
@@ -353,11 +366,11 @@ export function TransposedBoard({
         {BEATS.map((beat) => (
           <div className="tBeatGroup" key={beat}>
             {[0, 1, 2, 3].map((offset) => {
-              const step = beat * 4 + offset;
+              const step = barStart + beat * 4 + offset;
               return (
                 <div className={`tStepRow ${playhead === step ? 'is-now' : ''}`} key={step}>
                   <span className={`tStepNum ${offset === 0 ? 'is-downbeat' : ''} ${playhead === step ? 'is-now' : ''}`}>
-                    {pad2(step + 1)}
+                    {pad2((step % STEPS) + 1)}
                   </span>
                   <div className="tCells">
                     {Array.from({ length: ROWS }, (_, row) => {

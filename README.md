@@ -1,6 +1,6 @@
-# Grooveby — Pocket groovebox
+# Picardysound — Pocket groovebox
 
-Grooveby is a small, warm, tactile groovebox that lives in the browser: a 16-step tile sequencer with ten rows, eighteen playable voices, per-row mute, contextual tuning, and shareable loops. Paint a beat, swap any row into a house kit staple or a soft synth, tune it by semitones or tone steps, and let the loop run. Everything is synthesised in the browser with the native Web Audio API.
+Picardysound is a small, warm, tactile groovebox that lives in the browser: a tile sequencer with ten rows, loops of 1, 2 or 4 bars, eighteen playable voices, per-row mute, contextual tuning, and shareable loops. Paint a beat, swap any row into a house kit staple or a soft synth, tune it by semitones or tone steps, and let the loop run. Everything is synthesised in the browser with the native Web Audio API.
 
 ## Run it
 
@@ -19,9 +19,11 @@ npm test          # unit tests (Vitest)
   - **House kit** — House Kick, Hand Clap, Closed Hat, Open Hat, Acid Bass, House Organ, Rave Stab
   - **Keys & synth** — Soft Kalimba, Soft Bells, Felt Piano, Muted Guitar, Soft Pad, Breath Pad, Ambient Drone, Lo-fi Bass
   - **Perc & texture** — Rain Texture, Subtle Shaker, Rim Click
-- **Mute a row** — press `M` beside any row (or **Mute** inside that row's picker). A muted row keeps its tiles lit and its voice, but is skipped during playback and previews. The header and step monitor show how many rows are muted.
+- **Mute a row** — press `M` beside any row (or **Mute** inside that row's picker). A muted row keeps its tiles lit and its voice, but is skipped during playback and previews. The header shows how many rows are muted.
 - **Tune** — click a tile, its row's note pill, or a row header to select it, then use the dark control deck's **Tune** module. Choose **Instrument** to transpose an entire row or **Tile** to layer a per-tile override on top; the single knob, ± buttons and **Reset** act on the active scope only. Pitched voices move in semitones; noise and texture voices treat the offset as tone/filter steps. Coral row notes mark row tuning, coral tile corners mark per-tile overrides, and the header counts what is tuned. `Shift`/`Alt`-click a tile to select it without toggling.
-- **Control the sound** — the **Tempo** knob spans 50–128 BPM, **Level** sets master volume and master mute, and **Monitor** tracks the 16 steps as the loop plays. On the top bar, the big play button starts and pauses the loop (stopping rewinds), the red square stops and rewinds, and the green pulse pill arms audio on first use and doubles as the master mute afterwards.
+- **Bars & feel** — pick a loop length of 1, 2 or 4 bars above the tiles; growing the loop repeats what's there. Number tabs choose the bar you're editing, with a yellow ring on the one playing. **Swing** sits under the tempo.
+- **Key & chords** — choose a note and scale and every pitched row except the kick lands in key. Your tuning isn't rewritten, so turning the scale off restores it. **Stab chord** follows the scale, or can be minor, major, or a **Picardy ending**: the last stab of the loop resolves to a major chord on the home note.
+- **Control the sound** — the **Tempo** knob spans 50–128 BPM, **Level** sets master volume and master mute. On the top bar, the big play button starts and pauses the loop (stopping rewinds), the red square stops and rewinds, and the green pulse pill arms audio on first use and doubles as the master mute afterwards.
 - **Shuffle** — the button above the tiles builds a fresh groove around your current row voices and picks a new tempo (clearing mutes and tuning, fully undoable).
 - **Headphone cue** — the headphones button lets you hear edits before the room does. Connect two outputs, or one output with a DJ splitter cable. The room keeps playing the live loop until you press **Drop**, which swaps your edits in on the next bar. **Solo** plays only the selected row in your headphones. Two outputs needs Safari 18.4+, desktop Chrome, Edge or Firefox; the splitter should work anywhere.
 - **Tools** — the hamburger opens the toolbox drawer: **Undo**/**Redo**, **Share loop**, **Clear tiles**, and a **Hover sounds** switch. Every edit is undoable.
@@ -41,6 +43,7 @@ npm test          # unit tests (Vitest)
 | `Shift + Cmd/Ctrl + Z` or `Cmd/Ctrl + Y` | Redo |
 | `M` | Mute / unmute master sound |
 | `D` | Drop your edits to the room (cue on) |
+| `F` | Full screen |
 | `?` | Open the field guide |
 | `Esc` | Close the field guide, toolbox drawer or voice picker |
 
@@ -58,7 +61,7 @@ Inside the open voice picker, `↑`/`↓`/`Home`/`End` move between voices and `
 
 - **Stack:** Vite, React 19, TypeScript (strict), plain CSS, `lucide-react`, Fontsource (Manrope Variable + DM Mono), `vite-plugin-pwa`.
 - **Audio:** `src/audio/engine.ts` synthesises all 18 voices procedurally (oscillators, filtered noise, waveshaping, generated reverb impulse) behind a reverb bus → compressor limiter → master gain → analyser. Playback uses a look-ahead scheduler (worker ticker + `AudioContext` clock) and a rAF playhead; muted rows are skipped at trigger time. Previews are rate-limited and deduped; noise/texture voices repurpose pitch offsets as cutoff movement.
-- **State:** `src/lib/state.ts` defines the v2 pattern snapshot (`tiles`, `rowPitch`, `cellPitch`, `rowInstruments`, `rowMuted`, `bpm`), app state (`volume`, `hoverSound`), validation/coercion for stored data and the compact binary base64url share codec (version 2). Stored data lives under `grooveby-state-v2`. `usePatternHistory` provides gesture-aware undo/redo (80 entries, coalescing for knob ramps) and includes voices and mutes in its pattern key.
+- **State:** `src/lib/state.ts` defines the v3 pattern snapshot (`tiles`, `rowPitch`, `cellPitch`, `rowInstruments`, `rowMuted`, `bpm`, `swing`, `key`, `scale`, `chord`), app state (`volume`, `hoverSound`), validation/coercion for stored data and the compact binary base64url share codec (version 3; version 2 links still open). Stored data lives under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically. `usePatternHistory` provides gesture-aware undo/redo (80 entries, coalescing for knob ramps) and includes voices and mutes in its pattern key.
 - **PWA:** installable manifest, generated service worker precaching the app shell and assets for offline use, app icons and favicon.
 - **Accessibility:** native buttons with `aria-pressed` state and descriptive tile labels, roving tab index, visible focus rings, labelled sliders with value text, live pitch readouts and toasts, focus-trapped dialogs (field guide, drawer, picker, row inspector relationship), `Esc` handling with focus restoration, and reduced-motion support.
 
@@ -86,7 +89,7 @@ src/
     usePatternHistory.ts  undo/redo, gestures, coalescing
     useMediaQuery.ts      responsive board switch
   lib/
-    state.ts              v2 storage schema, coercion, share codec
+    state.ts              v3 storage schema, coercion, share codec
     ticker.ts             worker-backed interval with fallback
 ```
 

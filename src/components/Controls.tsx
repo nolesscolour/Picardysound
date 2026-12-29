@@ -1,8 +1,9 @@
 import { Minus, Plus, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { PITCH_RANGE, describeOffset, type Instrument } from '../data/instruments';
+import { CHORD_MODES, KEY_NAMES, SCALES, type ChordMode, type ScaleId } from '../audio/harmony';
 import { formatSigned } from '../audio/theory';
-import { BPM_MAX, BPM_MIN, type PatternSnapshot } from '../lib/state';
+import { BPM_MAX, BPM_MIN, SWING_MAX, SWING_MIN, type PatternSnapshot } from '../lib/state';
 
 export type PitchScope = 'row' | 'tile';
 
@@ -126,10 +127,8 @@ export interface ControlDeckProps {
   tileOffset: number | null;
   activeScopeOffset: number;
   effectiveOffset: number;
-  isPlaying: boolean;
-  playhead: number;
-  activeCount: number;
-  mutedCount: number;
+  /** Offset of the note you hear once the scale is applied. */
+  heardOffset: number;
   muted: boolean;
   volume: number;
   onPitchChange: (value: number) => void;
@@ -141,6 +140,7 @@ export interface ControlDeckProps {
   onBpmChange: (bpm: number) => void;
   onBpmGestureStart: () => void;
   onBpmGestureEnd: () => void;
+  onFeelChange: (patch: Partial<Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>>) => void;
   onVolumeChange: (value: number) => void;
   onMuteToggle: () => void;
 }
@@ -159,10 +159,7 @@ export function ControlDeck(props: ControlDeckProps) {
     tileOffset,
     activeScopeOffset,
     effectiveOffset,
-    isPlaying,
-    playhead,
-    activeCount,
-    mutedCount,
+    heardOffset,
     muted,
     volume,
     onPitchChange,
@@ -174,11 +171,12 @@ export function ControlDeck(props: ControlDeckProps) {
     onBpmChange,
     onBpmGestureStart,
     onBpmGestureEnd,
+    onFeelChange,
     onVolumeChange,
     onMuteToggle,
   } = props;
 
-  const tuned = describeOffset(inst, effectiveOffset);
+  const tuned = describeOffset(inst, heardOffset);
   const tileIsOff = !pattern.tiles[selection.row][selection.step];
   const unit = inst.pitched ? 'semitone' : 'tone step';
   const unitShort = inst.pitched ? 'st' : 'tone';
@@ -187,7 +185,7 @@ export function ControlDeck(props: ControlDeckProps) {
     activeScopeOffset === 0
       ? 'no change'
       : `${formatSigned(activeScopeOffset)} ${unit}${Math.abs(activeScopeOffset) === 1 ? '' : 's'}`;
-  const scopeLabel = pitchScope === 'row' ? `Row ${pad2(selection.row + 1)}` : `Step ${pad2(selection.step + 1)}`;
+  const scopeLabel = pitchScope === 'row' ? `Row ${pad2(selection.row + 1)}` : `Step ${pad2((selection.step % 16) + 1)}`;
   const hasPitchOffset = rowOffset !== 0 || tileOffset !== null;
   const volumePercent = Math.round(volume * 100);
 
@@ -208,7 +206,7 @@ export function ControlDeck(props: ControlDeckProps) {
         <section className="mod mod-tempo" aria-label="Tempo">
           <div className="modHead">
             <span className="modLabel">Tempo</span>
-            <span className="modMeta">4/4 · 16th grid</span>
+            <span className="modMeta">4/4</span>
           </div>
           <div className="modBody">
             <Knob
@@ -228,7 +226,17 @@ export function ControlDeck(props: ControlDeckProps) {
                 <span className="readoutValue">{pattern.bpm}</span>
                 <span className="readoutUnit">BPM</span>
               </div>
-              <span className="readoutSub">Half-time {Math.round(pattern.bpm / 2)} · Double {Math.round(pattern.bpm * 2)}</span>
+              <label className="swingField">
+                Swing {pattern.swing === SWING_MIN ? 'off' : `${pattern.swing}%`}
+                <input
+                  type="range"
+                  min={SWING_MIN}
+                  max={SWING_MAX}
+                  step={1}
+                  value={pattern.swing}
+                  onChange={(event) => onFeelChange({ swing: Number(event.target.value) })}
+                />
+              </label>
             </div>
           </div>
         </section>
@@ -259,7 +267,7 @@ export function ControlDeck(props: ControlDeckProps) {
           </div>
           <div className="modBody modBodyTune">
             <Knob
-              label={pitchScope === 'row' ? `Tune ${inst.name}` : `Fine-tune ${inst.name}, step ${selection.step + 1}`}
+              label={pitchScope === 'row' ? `Tune ${inst.name}` : `Fine-tune ${inst.name}, step ${(selection.step % 16) + 1}`}
               value={activeScopeOffset}
               min={-PITCH_RANGE}
               max={PITCH_RANGE}
@@ -370,38 +378,46 @@ export function ControlDeck(props: ControlDeckProps) {
           </div>
         </section>
 
-        <section className="mod mod-steps" aria-label="Step monitor">
+        <section className="mod mod-key" aria-label="Key and chords">
           <div className="modHead">
-            <span className="modLabel">Monitor</span>
-            <span className="modMeta">
-              {isPlaying ? <span className="deckLive">Running</span> : 'Standby'}
-            </span>
+            <span className="modLabel">Key</span>
+            <span className="modMeta">{pattern.scale === 'free' ? 'Any note' : 'Notes stay in key'}</span>
           </div>
-          <div className="stepLanes" aria-hidden="true">
-            {Array.from({ length: 16 }, (_, step) => {
-              const hasNotes = pattern.tiles.some((row, rowIndex) => row[step] && !pattern.rowMuted[rowIndex]);
-              return (
-                <span
-                  key={step}
-                  className={`stepLed ${hasNotes ? 'has-notes' : ''} ${playhead === step ? 'is-now' : ''} ${
-                    step % 4 === 0 ? 'is-downbeat' : ''
-                  }`}
-                >
-                  <i />
-                </span>
-              );
-            })}
-          </div>
-          <div className="stepFoot">
-            <span className="stepNow">
-              <strong>{isPlaying && playhead >= 0 ? pad2(playhead + 1) : '--'}</strong> / 16
-            </span>
-            <span>{activeCount} notes</span>
-            {mutedCount > 0 && (
-              <span className="stepMuted">
-                {mutedCount} row{mutedCount === 1 ? '' : 's'} muted
-              </span>
-            )}
+          <div className="keyFields">
+            <label>
+              Note
+              <select
+                value={pattern.key}
+                disabled={pattern.scale === 'free'}
+                onChange={(event) => onFeelChange({ key: Number(event.target.value) })}
+              >
+                {KEY_NAMES.map((name, index) => (
+                  <option key={name} value={index}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Scale
+              <select value={pattern.scale} onChange={(event) => onFeelChange({ scale: event.target.value as ScaleId })}>
+                {SCALES.map((scale) => (
+                  <option key={scale.id} value={scale.id}>
+                    {scale.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="is-wide">
+              Stab chord
+              <select value={pattern.chord} onChange={(event) => onFeelChange({ chord: event.target.value as ChordMode })}>
+                {CHORD_MODES.map((mode) => (
+                  <option key={mode.id} value={mode.id}>
+                    {mode.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </section>
       </div>

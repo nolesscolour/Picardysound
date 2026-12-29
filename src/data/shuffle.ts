@@ -1,4 +1,4 @@
-import { getInstrument, type Instrument, type InstrumentKind } from './instruments';
+import { STEPS, getInstrument, type Instrument, type InstrumentKind } from './instruments';
 
 function pickMany(pool: number[], count: number): number[] {
   const shuffled = [...pool].sort(() => Math.random() - 0.5);
@@ -83,7 +83,7 @@ function stepsFor(kind: InstrumentKind): number[] {
 }
 
 /** A structured, instrument-aware random groove — enough shape to stay musical, enough chance to surprise. */
-export function generateShuffleSteps(kinds: InstrumentKind[]): number[][] {
+function generateBar(kinds: InstrumentKind[]): number[][] {
   const rows = kinds.map((kind) => [...new Set(stepsFor(kind))].sort((a, b) => a - b));
 
   // Make sure a shuffle never lands on a thin, empty loop.
@@ -98,6 +98,20 @@ export function generateShuffleSteps(kinds: InstrumentKind[]): number[][] {
     }
   }
   return rows;
+}
+
+/** Same groove with a few rows re-rolled, so longer loops develop instead of repeating or rambling. */
+function varyBar(bar: number[][], kinds: InstrumentKind[]): number[][] {
+  const changed = new Set(pickMany(kinds.map((_, row) => row), 3));
+  return bar.map((steps, row) =>
+    changed.has(row) ? [...new Set(stepsFor(kinds[row]))].sort((a, b) => a - b) : steps,
+  );
+}
+
+export function generateShuffleSteps(kinds: InstrumentKind[], bars = 1): number[][] {
+  const first = generateBar(kinds);
+  const parts = Array.from({ length: bars }, (_, bar) => (bar % 2 === 0 ? first : varyBar(first, kinds)));
+  return kinds.map((_, row) => parts.flatMap((part, bar) => part[row].map((step) => step + bar * STEPS)));
 }
 
 /** BPM choices for the Shuffle tool, spanning mellow keys loops to peak-time house. */

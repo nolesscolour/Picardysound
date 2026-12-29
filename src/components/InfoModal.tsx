@@ -19,12 +19,12 @@ const MOVES = [
   {
     number: '03',
     title: 'Tune & mute',
-    body: 'Pick Instrument to transpose a whole row, or Tile to fine-tune just one step. Coral pills mark tuned rows; coral tile corners mark per-tile overrides. Press M beside any row to silence it without turning its tiles off.',
+    body: 'Pick Instrument to transpose a whole row, or Tile to fine-tune just one step. Coral pills mark tuned rows; coral tile corners mark per-tile overrides. Press M beside any row to silence it without turning its tiles off. With a scale on, notes always land in key.',
   },
   {
     number: '04',
-    title: 'Tools & share',
-    body: 'The hamburger opens the toolbox: Shuffle a fresh groove, undo or redo, clear tiles, toggle hover sounds, and copy a Share link that carries tiles, voices, mutes and tuning. Everything also autosaves on this device.',
+    title: 'Build & share',
+    body: 'Set the loop to 1, 2 or 4 bars, add swing, or Shuffle a fresh groove. The headphones button lets you hear edits before the room does. The menu has undo, share, clear and full screen. Everything autosaves on this device.',
   },
 ];
 
@@ -36,6 +36,8 @@ const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['⌘/Ctrl', 'Z'], label: 'Undo' },
   { keys: ['⌘/Ctrl', '⇧', 'Z'], label: 'Redo' },
   { keys: ['M'], label: 'Mute / unmute master' },
+  { keys: ['D'], label: 'Drop edits to the room (cue on)' },
+  { keys: ['F'], label: 'Full screen' },
   { keys: ['?'], label: 'Open this guide' },
   { keys: ['Esc'], label: 'Close dialogs' },
 ];
@@ -128,7 +130,7 @@ export function InfoModal({ onClose }: InfoModalProps) {
         </div>
 
         <div className="modalFoot">
-          <p>Grooveby saves your loop, row voices and settings on this device automatically. Nothing leaves your browser.</p>
+          <p>Picardysound saves your loop, row voices and settings on this device automatically. Nothing leaves your browser.</p>
           <button type="button" className="primaryBtn" onClick={onClose}>
             Back to the tiles
           </button>

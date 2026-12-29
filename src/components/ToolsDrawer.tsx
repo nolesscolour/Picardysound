@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Ear, EarOff, Eraser, Headphones, Redo2, Share2, Undo2, X } from 'lucide-react';
+import { Ear, EarOff, Eraser, Headphones, Maximize, Minimize, Redo2, Share2, Undo2, X } from 'lucide-react';
 
 interface ToolsDrawerProps {
   canUndo: boolean;
@@ -13,6 +13,8 @@ interface ToolsDrawerProps {
   onHoverToggle: () => void;
   onShare: () => void;
   onOpenCue: () => void;
+  isFullscreen: boolean;
+  onFullscreen: () => void;
   onClose: () => void;
 }
 
@@ -28,6 +30,8 @@ export function ToolsDrawer({
   onHoverToggle,
   onShare,
   onOpenCue,
+  isFullscreen,
+  onFullscreen,
   onClose,
 }: ToolsDrawerProps) {
   const drawerRef = useRef<HTMLElement>(null);
@@ -128,6 +132,18 @@ export function ToolsDrawer({
             <small>Hear edits before the room does</small>
           </span>
         </button>
+
+        {document.fullscreenEnabled && (
+          <button type="button" className="toolLine" onClick={onFullscreen}>
+            <span className="toolLineIcon" aria-hidden="true">
+              {isFullscreen ? <Minimize size={17} /> : <Maximize size={17} />}
+            </span>
+            <span className="toolText">
+              <strong>{isFullscreen ? 'Leave full screen' : 'Full screen'}</strong>
+              <small>Hide the browser bars (F)</small>
+            </span>
+          </button>
+        )}
 
         <button type="button" className="toolLine toolDanger" onClick={onClear}>
           <span className="toolLineIcon" aria-hidden="true">

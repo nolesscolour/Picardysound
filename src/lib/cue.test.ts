@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { guessHeadphones, guessRoom, toOutputs } from '../audio/outputs';
-import { cellOffset, cueCellOffset, layersHaveSound } from './layers';
-import { createDefaultPattern, patternFromSteps } from './state';
+import { cellNote, cueCellNote, layersHaveSound, nextOffset, resolveNote, swingDelay } from './layers';
+import { createDefaultPattern, patternFromSteps, withBars } from './state';
 import { runSteps, type StepClock } from './stepClock';
 
 describe('step clock', () => {
@@ -9,7 +9,7 @@ describe('step clock', () => {
     const clock: StepClock = { step: 14, time: 1 };
     const seen: number[] = [];
     runSteps(clock, 1, 1.35, (step) => (seen.push(step), 0.1));
-    expect(seen).toEqual([14, 15, 0, 1]);
+    expect(seen).toEqual([14, 15, 16, 17]);
     expect(clock.step).toBe(18);
   });
 
@@ -18,11 +18,11 @@ describe('step clock', () => {
     const played: number[] = [];
     let bars = 0;
     runSteps(clock, 2, 2.05, (step, _time, late) => {
-      if (step === 0) bars += 1;
+      if (step % 16 === 0) bars += 1;
       if (!late) played.push(step);
       return 0.125;
     });
-    expect(played).toEqual([0]);
+    expect(played).toEqual([16]);
     expect(bars).toBe(2);
     expect(clock.step).toBe(17);
   });
@@ -39,20 +39,20 @@ describe('live and cue layers', () => {
   const cue = patternFromSteps([[4], [0]], 120, { muted: [false, true] });
 
   it('keeps the draft out of the room', () => {
-    expect(cellOffset(live, 0, 0)).toBe(0);
-    expect(cellOffset(live, 0, 4)).toBeNull();
-    expect(cueCellOffset({ live, cue, soloRow: null }, 0, 4)).toBe(0);
+    expect(cellNote(live, 0, 0)?.offset).toBe(0);
+    expect(cellNote(live, 0, 4)).toBeNull();
+    expect(cueCellNote({ live, cue, soloRow: null }, 0, 4)?.offset).toBe(0);
   });
 
   it('solo plays only that row, even when muted', () => {
     const layers = { live, cue, soloRow: 1 };
-    expect(cueCellOffset(layers, 0, 4)).toBeNull();
-    expect(cueCellOffset(layers, 1, 0)).toBe(0);
-    expect(cueCellOffset({ ...layers, soloRow: null }, 1, 0)).toBeNull();
+    expect(cueCellNote(layers, 0, 4)).toBeNull();
+    expect(cueCellNote(layers, 1, 0)?.offset).toBe(0);
+    expect(cueCellNote({ ...layers, soloRow: null }, 1, 0)).toBeNull();
   });
 
   it('has no cue when cue is off', () => {
-    expect(cueCellOffset({ live: createDefaultPattern(), cue: null, soloRow: null }, 0, 0)).toBeNull();
+    expect(cueCellNote({ live: createDefaultPattern(), cue: null, soloRow: null }, 0, 0)).toBeNull();
   });
 
   it('counts sound in either layer', () => {
@@ -81,5 +81,62 @@ describe('output devices', () => {
   it('guesses headphones and a different room output', () => {
     expect(guessHeadphones(devices)?.id).toBe('b');
     expect(guessRoom(devices, 'b')?.id).toBe('a');
+  });
+});
+
+describe('key, scale and chords', () => {
+  const inKey = { swing: 50, key: 9, scale: 'minor', chord: 'match' } as const;
+  const at = (feel: object, rowPitch: number[] = []) =>
+    patternFromSteps([[0], [], [], [0], [], [0, 8]], 100, { rowPitch, feel: { ...inKey, ...feel } });
+
+  it('snaps pitched rows into the scale without touching the stored tuning', () => {
+    const pattern = at({}, [0, 0, 0, 4]); // acid bass: A + 4 = C#, not in A minor
+    expect(resolveNote(pattern, 3, 0).offset).toBe(3);
+    expect(pattern.rowPitch[3]).toBe(4);
+    expect(resolveNote({ ...pattern, scale: 'free' }, 3, 0).offset).toBe(4);
+  });
+
+  it('leaves the kick alone', () => {
+    expect(resolveNote(at({}, [1]), 0, 0).offset).toBe(1);
+  });
+
+  it('builds the stab from the scale: C in A minor is C major seventh', () => {
+    expect(resolveNote(at({}), 5, 0)).toEqual({ offset: 0, chord: [0, 4, 7, 11] });
+    expect(resolveNote(at({ scale: 'free' }), 5, 0).chord).toEqual([0, 3, 7, 10]);
+  });
+
+  it('Picardy resolves only the last stab, to the major chord on the home note', () => {
+    const pattern = at({ chord: 'picardy' });
+    expect(resolveNote(pattern, 5, 0).chord).toEqual([0, 4, 7, 11]);
+    expect(resolveNote(pattern, 5, 8)).toEqual({ offset: -3, chord: [0, 4, 7, 12] });
+  });
+
+  it('a nudge always lands on a different note, or stops at the end', () => {
+    expect(nextOffset(at({}), 3, null, 1, 12)).toBe(2);
+    expect(nextOffset(at({ scale: 'free' }), 3, null, 1, 12)).toBe(1);
+    expect(nextOffset(at({}, [0, 0, 0, 12]), 3, null, 1, 12)).toBeNull();
+  });
+});
+
+describe('bars and swing', () => {
+  it('growing repeats the loop and shrinking trims it', () => {
+    const one = patternFromSteps([[0, 5]], 100);
+    const two = withBars(one, 2);
+    expect(two.tiles[0].flatMap((on, step) => (on ? [step] : []))).toEqual([0, 5, 16, 21]);
+    expect(withBars(two, 1)).toEqual(one);
+  });
+
+  it('loops of different lengths stay in phase', () => {
+    const short = patternFromSteps([[0]], 100);
+    const long = patternFromSteps([[16]], 100, { bars: 2 });
+    expect(cellNote(short, 0, 16)).not.toBeNull();
+    expect(cellNote(long, 0, 0)).toBeNull();
+    expect(cellNote(long, 0, 48)).not.toBeNull();
+  });
+
+  it('delays only the second 16th of each pair', () => {
+    expect(swingDelay(1, 0.1, 50)).toBe(0);
+    expect(swingDelay(2, 0.1, 75)).toBe(0);
+    expect(swingDelay(1, 0.1, 75)).toBeCloseTo(0.05);
   });
 });

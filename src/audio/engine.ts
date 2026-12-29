@@ -1,0 +1,1014 @@
+import { INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, type Instrument, type InstrumentKind } from '../data/instruments';
+import { clamp } from './theory';
+
+export interface AudioStatus {
+  unlocked: boolean;
+  muted: boolean;
+}
+
+interface Track {
+  input: GainNode;
+  send: GainNode;
+}
+
+type AudioContextCtor = typeof AudioContext;
+
+const LOOKAHEAD_SAFETY = 0.006;
+
+function makeImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = impulse.getChannelData(channel);
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      // Slight early gap, then a smooth exponential tail.
+      const fadeIn = Math.min(1, i / (ctx.sampleRate * 0.018));
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * fadeIn;
+    }
+  }
+  return impulse;
+}
+
+function makeWhiteNoise(ctx: AudioContext, seconds: number): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+  return buffer;
+}
+
+function makePinkNoise(ctx: AudioContext, seconds: number): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  let b3 = 0;
+  let b4 = 0;
+  let b5 = 0;
+  let b6 = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + white * 0.0555179;
+    b1 = 0.99332 * b1 + white * 0.0750759;
+    b2 = 0.969 * b2 + white * 0.153852;
+    b3 = 0.8665 * b3 + white * 0.3104856;
+    b4 = 0.55 * b4 + white * 0.5329522;
+    b5 = -0.7616 * b5 - white * 0.016898;
+    data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+    b6 = white * 0.115926;
+  }
+  return buffer;
+}
+
+function makeDriveCurve(amount: number): Float32Array<ArrayBuffer> {
+  const samples = 1024;
+  const curve = new Float32Array(samples);
+  const norm = Math.tanh(amount);
+  for (let i = 0; i < samples; i++) {
+    const x = (i / (samples - 1)) * 2 - 1;
+    curve[i] = Math.tanh(x * amount) / norm;
+  }
+  return curve;
+}
+
+let sharedEngine: AudioEngine | null = null;
+
+export function getAudioEngine(): AudioEngine {
+  if (!sharedEngine) sharedEngine = new AudioEngine();
+  return sharedEngine;
+}
+
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private limiter!: DynamicsCompressorNode;
+  private masterGain!: GainNode;
+  private mixBus!: GainNode;
+  private reverbIn!: ConvolverNode;
+  private trackByKind = new Map<InstrumentKind, Track>();
+  private whiteNoise!: AudioBuffer;
+  private pinkNoise!: AudioBuffer;
+  private driveCurve: Float32Array<ArrayBuffer> = makeDriveCurve(1.8);
+  private analyser: AnalyserNode | null = null;
+  private meterData: Float32Array<ArrayBuffer> | null = null;
+  private volume = 0.68;
+  private muted = false;
+  private unlocked = false;
+  private listeners = new Set<() => void>();
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(): void {
+    this.listeners.forEach((listener) => listener());
+  }
+
+  getStatus(): AudioStatus {
+    return { unlocked: this.unlocked, muted: this.muted };
+  }
+
+  isUnlocked(): boolean {
+    return this.unlocked;
+  }
+
+  getContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  private applyMasterGain(smooth = true): void {
+    if (!this.ctx) return;
+    const target = this.muted ? 0 : Math.pow(clamp(this.volume, 0, 1), 1.45) * 1.05;
+    const now = this.ctx.currentTime;
+    this.masterGain.gain.cancelScheduledValues(now);
+    if (smooth) this.masterGain.gain.setTargetAtTime(target, now, 0.025);
+    else this.masterGain.gain.setValueAtTime(target, now);
+  }
+
+  private ensureGraph(): AudioContext {
+    if (this.ctx) return this.ctx;
+    const Ctor: AudioContextCtor | undefined =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext;
+    if (!Ctor) throw new Error('Web Audio is not supported in this browser.');
+
+    const ctx = new Ctor({ latencyHint: 'interactive' });
+    this.ctx = ctx;
+
+    this.mixBus = ctx.createGain();
+    this.mixBus.gain.value = 1;
+
+    this.limiter = ctx.createDynamicsCompressor();
+    this.limiter.threshold.value = -12;
+    this.limiter.knee.value = 14;
+    this.limiter.ratio.value = 7;
+    this.limiter.attack.value = 0.004;
+    this.limiter.release.value = 0.22;
+
+    this.masterGain = ctx.createGain();
+    this.masterGain.gain.value = 0;
+
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 256;
+    this.analyser.smoothingTimeConstant = 0.72;
+    this.meterData = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
+
+    this.reverbIn = ctx.createConvolver();
+    this.reverbIn.buffer = makeImpulse(ctx, 2.7, 2.8);
+    const reverbReturn = ctx.createGain();
+    reverbReturn.gain.value = 0.85;
+
+    this.mixBus.connect(this.limiter);
+    this.reverbIn.connect(reverbReturn).connect(this.limiter);
+    this.limiter.connect(this.masterGain).connect(this.analyser).connect(ctx.destination);
+
+    this.whiteNoise = makeWhiteNoise(ctx, 2.2);
+    this.pinkNoise = makePinkNoise(ctx, 2.2);
+
+    this.trackByKind = new Map(
+      INSTRUMENTS.map((inst) => {
+        const input = ctx.createGain();
+        input.gain.value = inst.level;
+        const send = ctx.createGain();
+        send.gain.value = inst.reverbSend;
+        input.connect(this.mixBus);
+        input.connect(send).connect(this.reverbIn);
+        return [inst.kind, { input, send }] as const;
+      }),
+    );
+
+    this.applyMasterGain(false);
+    ctx.onstatechange = () => {
+      const running = ctx.state === 'running';
+      if (running !== this.unlocked) {
+        this.unlocked = running;
+        this.emit();
+      }
+    };
+    return ctx;
+  }
+
+  /** Must be called from a user gesture the first time. Safe to call repeatedly. */
+  async unlock(): Promise<boolean> {
+    let ctx: AudioContext;
+    try {
+      ctx = this.ensureGraph();
+    } catch (error) {
+      console.warn(error);
+      return false;
+    }
+    if (ctx.state !== 'running') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Browser refused to resume; the UI keeps the "enable sound" prompt visible.
+      }
+    }
+    const running = ctx.state === 'running';
+    if (running !== this.unlocked) {
+      this.unlocked = running;
+      this.emit();
+    }
+    return running;
+  }
+
+  setVolume(value: number): void {
+    this.volume = clamp(value, 0, 1);
+    this.applyMasterGain();
+  }
+
+  setMuted(muted: boolean): void {
+    if (this.muted === muted) return;
+    this.muted = muted;
+    this.applyMasterGain();
+    this.emit();
+  }
+
+  /** Smoothed RMS level (0..1-ish) for tiny visualisers. */
+  readLevel(): number {
+    if (!this.analyser || !this.meterData) return 0;
+    this.analyser.getFloatTimeDomainData(this.meterData);
+    let sum = 0;
+    for (let i = 0; i < this.meterData.length; i++) sum += this.meterData[i] * this.meterData[i];
+    const rms = Math.sqrt(sum / this.meterData.length);
+    return clamp(rms * 5.5, 0, 1);
+  }
+
+  /** Audition a voice immediately. Returns true if a note was actually scheduled. */
+  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9): boolean {
+    if (!this.ctx || this.ctx.state !== 'running' || this.muted) return false;
+    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity);
+    return true;
+  }
+
+  trigger(kind: InstrumentKind, offset: number, when: number, stepDur: number, velocity = 1): void {
+    if (!this.ctx || this.muted) return;
+    const inst = getInstrument(kind);
+    const track = this.trackByKind.get(inst.kind);
+    if (!track) return;
+    const ctx = this.ctx;
+    const t = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    out.connect(track.input);
+
+    try {
+      switch (inst.kind) {
+        case 'kick':
+          this.voiceKick(out, inst, offset, t, velocity);
+          break;
+        case 'clap':
+          this.voiceClap(out, inst, offset, t, velocity);
+          break;
+        case 'hat':
+        case 'ohat':
+          this.voiceHat(out, inst, offset, t, velocity);
+          break;
+        case 'acid':
+          this.voiceAcid(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'organ':
+          this.voiceOrgan(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'stab':
+          this.voiceStab(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'rim':
+          this.voiceRim(out, inst, offset, t, velocity);
+          break;
+        case 'kalimba':
+          this.voiceKalimba(out, inst, offset, t, velocity);
+          break;
+        case 'bells':
+          this.voiceBells(out, inst, offset, t, velocity);
+          break;
+        case 'piano':
+          this.voicePiano(out, inst, offset, t, velocity);
+          break;
+        case 'breath':
+          this.voiceBreath(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'guitar':
+          this.voiceGuitar(out, inst, offset, t, velocity);
+          break;
+        case 'pad':
+          this.voicePad(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'drone':
+          this.voiceDrone(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'bass':
+          this.voiceBass(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'rain':
+          this.voiceRain(out, inst, offset, t, velocity, stepDur);
+          break;
+        case 'shaker':
+          this.voiceShaker(out, inst, offset, t, velocity);
+          break;
+        default:
+          out.disconnect();
+      }
+    } catch (error) {
+      console.warn('Could not schedule voice', inst.kind, error);
+      try {
+        out.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+  }
+
+  /* ----------------------------- helpers ----------------------------- */
+
+  private tone(ctx: AudioContext, type: OscillatorType, frequency: number, detune = 0): OscillatorNode {
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.value = frequency;
+    osc.detune.value = detune;
+    return osc;
+  }
+
+  private percGain(ctx: AudioContext, t: number, peak: number, attack: number, decay: number): GainNode {
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    return gain;
+  }
+
+  private sustainGain(
+    ctx: AudioContext,
+    t: number,
+    peak: number,
+    attack: number,
+    decay: number,
+    sustainRatio: number,
+    holdEnd: number,
+    release: number,
+  ): { node: GainNode; endTime: number } {
+    const gain = ctx.createGain();
+    const sustain = Math.max(0.0002, peak * sustainRatio);
+    const decayEnd = t + attack + decay;
+    const releaseStart = Math.max(holdEnd, decayEnd);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
+    gain.gain.exponentialRampToValueAtTime(sustain, decayEnd);
+    if (releaseStart > decayEnd) gain.gain.setValueAtTime(sustain, releaseStart);
+    gain.gain.exponentialRampToValueAtTime(0.0001, releaseStart + release);
+    return { node: gain, endTime: releaseStart + release };
+  }
+
+  private noiseSource(ctx: AudioContext, buffer: AudioBuffer, loop = true): AudioBufferSourceNode {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = loop;
+    return source;
+  }
+
+  private finish(out: GainNode, sources: AudioScheduledSourceNode[], endTime: number): void {
+    const stopAt = endTime + 0.08;
+    sources.forEach((source) => {
+      try {
+        source.stop(stopAt);
+      } catch {
+        // Already stopped.
+      }
+    });
+    const last = sources[sources.length - 1];
+    if (last) {
+      last.onended = () => {
+        try {
+          out.disconnect();
+        } catch {
+          // Already disconnected.
+        }
+      };
+    }
+  }
+
+  /* ----------------------------- voices ----------------------------- */
+
+  private voiceKick(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const body = this.tone(ctx, 'sine', f);
+    body.frequency.setValueAtTime(f * 3.4, t);
+    body.frequency.exponentialRampToValueAtTime(f, t + 0.06);
+    body.frequency.exponentialRampToValueAtTime(f * 0.84, t + 0.32);
+
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0.0001, t);
+    amp.gain.exponentialRampToValueAtTime(0.98 * velocity, t + 0.004);
+    amp.gain.exponentialRampToValueAtTime(0.34 * velocity, t + 0.15);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.driveCurve;
+    body.connect(amp).connect(shaper).connect(out);
+
+    const click = this.noiseSource(ctx, this.whiteNoise);
+    const clickFilter = ctx.createBiquadFilter();
+    clickFilter.type = 'highpass';
+    clickFilter.frequency.value = 1400;
+    const clickGain = this.percGain(ctx, t, 0.12 * velocity, 0.001, 0.014);
+    click.connect(clickFilter).connect(clickGain).connect(out);
+    click.start(t, Math.random() * 1.5);
+
+    body.start(t);
+    this.finish(out, [body, click], t + 0.44);
+  }
+
+  private voiceClap(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const cutoff = clamp(cutoffFor(inst, offset), 700, 4200);
+    const highpass = ctx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 460;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = cutoff;
+    band.Q.value = 1.15;
+    highpass.connect(band).connect(out);
+
+    const bursts: Array<[number, number, number]> = [
+      [0, 0.075, 0.022],
+      [0.012, 0.1, 0.02],
+      [0.025, 0.16, 0.022],
+      [0.048, 0.46, 0.16],
+    ];
+    const sources: AudioScheduledSourceNode[] = [];
+    bursts.forEach(([at, peak, decay]) => {
+      const noise = this.noiseSource(ctx, this.whiteNoise);
+      const gain = this.percGain(ctx, t + at, peak * velocity, 0.002, decay);
+      noise.connect(gain).connect(highpass);
+      noise.start(t + at, Math.random() * 1.5);
+      sources.push(noise);
+    });
+
+    const body = this.tone(ctx, 'sine', clamp(cutoff * 0.22, 150, 320));
+    const bodyGain = this.percGain(ctx, t + 0.046, 0.12 * velocity, 0.003, 0.075);
+    body.connect(bodyGain).connect(out);
+    body.start(t + 0.046);
+    sources.push(body);
+
+    this.finish(out, sources, t + 0.27);
+  }
+
+  private voiceHat(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const open = inst.kind === 'ohat';
+    const decay = open ? 0.36 : 0.052;
+    const cutoff = clamp(cutoffFor(inst, offset), 1800, 12000);
+
+    const highpass = ctx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 5600;
+    highpass.Q.value = 0.7;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = clamp(cutoff, 3200, 10800);
+    band.Q.value = 0.75;
+    const amp = this.percGain(ctx, t, (open ? 0.34 : 0.4) * velocity, 0.002, decay);
+    highpass.connect(band).connect(amp).connect(out);
+
+    const sources: AudioScheduledSourceNode[] = [];
+    const noise = this.noiseSource(ctx, this.whiteNoise);
+    noise.connect(highpass);
+    noise.start(t, Math.random() * 1.5);
+    sources.push(noise);
+
+    const base = clamp(cutoff / 10.5, 280, 780);
+    [2, 3.01, 4.17, 5.43, 6.79, 8.21].forEach((ratio, index) => {
+      const osc = this.tone(ctx, 'square', base * ratio, index % 2 === 0 ? -4 : 4);
+      const gain = ctx.createGain();
+      gain.gain.value = 0.048;
+      osc.connect(gain).connect(highpass);
+      osc.start(t);
+      sources.push(osc);
+    });
+
+    this.finish(out, sources, t + decay + 0.035);
+  }
+
+  private voiceAcid(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const gate = Math.max(0.11, stepDur * inst.sustainSteps);
+    const baseCutoff = clamp(f * 4.6, 190, 900);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 11;
+    filter.frequency.setValueAtTime(clamp(baseCutoff * 0.55, 130, 1000), t);
+    filter.frequency.exponentialRampToValueAtTime(clamp(baseCutoff * 8, 650, 3800), t + 0.02);
+    filter.frequency.exponentialRampToValueAtTime(clamp(baseCutoff * 1.5, 220, 1300), t + gate + 0.1);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.driveCurve;
+    shaper.oversample = '2x';
+    const amp = this.sustainGain(ctx, t, 0.6 * velocity, 0.006, 0.12, 0.66, t + gate, 0.16);
+    shaper.connect(filter).connect(amp.node).connect(out);
+
+    const mix = ctx.createGain();
+    const saw = this.tone(ctx, 'sawtooth', f);
+    const sawGain = ctx.createGain();
+    sawGain.gain.value = 0.68;
+    const square = this.tone(ctx, 'square', f * 0.5);
+    const squareGain = ctx.createGain();
+    squareGain.gain.value = 0.17;
+    saw.connect(sawGain).connect(mix);
+    square.connect(squareGain).connect(mix);
+    mix.connect(shaper);
+    saw.start(t);
+    square.start(t);
+    this.finish(out, [saw, square], amp.endTime);
+  }
+
+  private voiceOrgan(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const gate = Math.max(0.18, stepDur * inst.sustainSteps);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = clamp(f * 5.6, 1200, 3400);
+    filter.Q.value = 0.4;
+
+    const amp = this.sustainGain(ctx, t, 0.5 * velocity, 0.012, 0.16, 0.72, t + gate, 0.22);
+    filter.connect(amp.node).connect(out);
+
+    const partials: Array<{ mult: number; gain: number; type: OscillatorType; detune: number }> = [
+      { mult: 1, gain: 0.55, type: 'sine', detune: -4 },
+      { mult: 1.5, gain: 0.17, type: 'sine', detune: 4 },
+      { mult: 2, gain: 0.34, type: 'sine', detune: -3 },
+      { mult: 3, gain: 0.13, type: 'sine', detune: 3 },
+      { mult: 4, gain: 0.09, type: 'triangle', detune: 0 },
+    ];
+    const sources: AudioScheduledSourceNode[] = [];
+    const oscillators: OscillatorNode[] = [];
+    partials.forEach(({ mult, gain, type, detune }) => {
+      const osc = this.tone(ctx, type, f * mult, detune);
+      const level = ctx.createGain();
+      level.gain.value = gain;
+      osc.connect(level).connect(filter);
+      osc.start(t);
+      oscillators.push(osc);
+      sources.push(osc);
+    });
+
+    // Classic rotary-speaker shimmer.
+    const lfo = this.tone(ctx, 'sine', 6.1);
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 5.5;
+    lfo.connect(lfoDepth);
+    oscillators.forEach((osc) => lfoDepth.connect(osc.detune));
+    lfo.start(t);
+    sources.push(lfo);
+
+    this.finish(out, sources, amp.endTime);
+  }
+
+  private voiceStab(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const gate = Math.max(0.14, stepDur * inst.sustainSteps);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 1.15;
+    filter.frequency.setValueAtTime(clamp(f * 9, 800, 5200), t);
+    filter.frequency.exponentialRampToValueAtTime(clamp(f * 2.4, 280, 1500), t + 0.26);
+
+    const amp = this.sustainGain(ctx, t, 0.33 * velocity, 0.006, 0.16, 0.46, t + gate, 0.18);
+    filter.connect(amp.node).connect(out);
+
+    // Minor-seventh chord: minor third, fifth, minor seventh over the root.
+    const intervals = [1, 1.189207, 1.498307, 1.781797];
+    const sources: AudioScheduledSourceNode[] = [];
+    intervals.forEach((ratio, index) => {
+      const osc = this.tone(ctx, 'sawtooth', f * ratio, index % 2 === 0 ? -6 : 6);
+      const gain = ctx.createGain();
+      gain.gain.value = 0.2;
+      osc.connect(gain).connect(filter);
+      osc.start(t);
+      sources.push(osc);
+    });
+    this.finish(out, sources, amp.endTime);
+  }
+
+  private voiceRim(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const cutoff = clamp(cutoffFor(inst, offset), 900, 4200);
+    const ping = this.tone(ctx, 'triangle', clamp(cutoff * 0.56, 420, 1500));
+    const pingGain = this.percGain(ctx, t, 0.42 * velocity, 0.001, 0.045);
+    ping.connect(pingGain).connect(out);
+    ping.start(t);
+
+    const noise = this.noiseSource(ctx, this.whiteNoise);
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = clamp(cutoff, 1000, 5000);
+    band.Q.value = 2.2;
+    const noiseGain = this.percGain(ctx, t, 0.42 * velocity, 0.001, 0.034);
+    noise.connect(band).connect(noiseGain).connect(out);
+    noise.start(t, Math.random() * 1.5);
+
+    this.finish(out, [ping, noise], t + 0.09);
+  }
+
+  private voiceKalimba(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const partials = [
+      { mult: 1, peak: 0.56, decay: 1.25, type: 'sine' as OscillatorType },
+      { mult: 2, peak: 0.17, decay: 0.36, type: 'sine' as OscillatorType },
+      { mult: 3.01, peak: 0.075, decay: 0.18, type: 'sine' as OscillatorType },
+      { mult: 5.42, peak: 0.03, decay: 0.065, type: 'sine' as OscillatorType },
+    ];
+    const sources: AudioScheduledSourceNode[] = [];
+    let endTime = 0;
+    partials.forEach(({ mult, peak, decay, type }) => {
+      const osc = this.tone(ctx, type, f * mult);
+      const gain = this.percGain(ctx, t, peak * velocity, 0.004, decay);
+      osc.connect(gain).connect(out);
+      osc.start(t);
+      sources.push(osc);
+      endTime = Math.max(endTime, t + decay + 0.02);
+    });
+    // Tiny breathy pluck for the mallet attack.
+    const click = this.noiseSource(ctx, this.whiteNoise);
+    const clickFilter = ctx.createBiquadFilter();
+    clickFilter.type = 'bandpass';
+    clickFilter.frequency.value = Math.min(5200, f * 5);
+    clickFilter.Q.value = 1.8;
+    const clickGain = this.percGain(ctx, t, 0.06 * velocity, 0.002, 0.025);
+    click.connect(clickFilter).connect(clickGain).connect(out);
+    click.start(t, Math.random() * 1.5);
+    sources.push(click);
+    this.finish(out, sources, endTime);
+  }
+
+  private voiceBells(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const decay = 2.2;
+    const carrier = this.tone(ctx, 'sine', f);
+    const modulator = this.tone(ctx, 'sine', f * 3.5);
+    const modGain = ctx.createGain();
+    modGain.gain.setValueAtTime(f * 2.6, t);
+    modGain.gain.exponentialRampToValueAtTime(f * 0.42, t + 0.22);
+    modGain.gain.exponentialRampToValueAtTime(f * 0.045, t + decay);
+    modulator.connect(modGain).connect(carrier.frequency);
+
+    const amp = this.percGain(ctx, t, 0.42 * velocity, 0.005, decay);
+    carrier.connect(amp).connect(out);
+
+    // A soft octave shimmer, slightly sharp, for a bell-like halo.
+    const halo = this.tone(ctx, 'sine', f * 2.01);
+    const haloGain = this.percGain(ctx, t, 0.075 * velocity, 0.006, 1.15);
+    halo.connect(haloGain).connect(out);
+
+    carrier.start(t);
+    modulator.start(t);
+    halo.start(t);
+    this.finish(out, [carrier, halo, modulator], t + decay + 0.05);
+  }
+
+  private voicePiano(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.min(3400, f * 6.5);
+    filter.Q.value = 0.4;
+    filter.connect(out);
+
+    const partials = [
+      { mult: 1, peak: 0.48, decay: 2.05, type: 'sine' as OscillatorType },
+      { mult: 2, peak: 0.16, decay: 1.0, type: 'sine' as OscillatorType },
+      { mult: 3, peak: 0.065, decay: 0.55, type: 'triangle' as OscillatorType },
+      { mult: 4.01, peak: 0.032, decay: 0.32, type: 'sine' as OscillatorType },
+      { mult: 6.02, peak: 0.015, decay: 0.16, type: 'sine' as OscillatorType },
+    ];
+    const sources: AudioScheduledSourceNode[] = [];
+    let endTime = 0;
+    partials.forEach(({ mult, peak, decay, type }) => {
+      const osc = this.tone(ctx, type, f * mult);
+      const gain = this.percGain(ctx, t, peak * velocity, 0.006, decay);
+      osc.connect(gain).connect(filter);
+      osc.start(t);
+      sources.push(osc);
+      endTime = Math.max(endTime, t + decay + 0.03);
+    });
+
+    const hammer = this.noiseSource(ctx, this.whiteNoise);
+    const hammerFilter = ctx.createBiquadFilter();
+    hammerFilter.type = 'lowpass';
+    hammerFilter.frequency.value = 1100;
+    const hammerGain = this.percGain(ctx, t, 0.035 * velocity, 0.002, 0.02);
+    hammer.connect(hammerFilter).connect(hammerGain).connect(filter);
+    hammer.start(t, Math.random() * 1.5);
+    sources.push(hammer);
+    this.finish(out, sources, endTime);
+  }
+
+  private voiceBreath(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const gate = Math.max(0.5, stepDur * inst.sustainSteps);
+
+    const noise = this.noiseSource(ctx, this.pinkNoise);
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = clamp(f * 3.1, 420, 2600);
+    band.Q.value = 1.3;
+    const air = this.sustainGain(ctx, t, 0.62 * velocity, 0.42, 0.6, 0.48, t + gate, 1.35);
+    noise.connect(band).connect(air.node).connect(out);
+    noise.start(t, Math.random() * 1.4);
+
+    const body = this.tone(ctx, 'sine', f);
+    const bodyGain = this.sustainGain(ctx, t, 0.3 * velocity, 0.5, 0.7, 0.6, t + gate, 1.5);
+    body.connect(bodyGain.node).connect(out);
+    body.start(t);
+
+    // A slow filter drift keeps the pad alive without a visible LFO.
+    band.frequency.setValueAtTime(clamp(f * 2.7, 360, 2400), t);
+    band.frequency.linearRampToValueAtTime(clamp(f * 3.5, 440, 3000), t + gate + 0.4);
+
+    this.finish(out, [body, noise], Math.max(air.endTime, bodyGain.endTime));
+  }
+
+  private voiceGuitar(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.min(2600, Math.max(1100, f * 7));
+    filter.Q.value = 0.6;
+    filter.connect(out);
+
+    const partials = [
+      { mult: 1, peak: 0.5, decay: 1.25, type: 'triangle' as OscillatorType },
+      { mult: 2, peak: 0.24, decay: 0.56, type: 'triangle' as OscillatorType },
+      { mult: 3, peak: 0.13, decay: 0.33, type: 'sine' as OscillatorType },
+      { mult: 4.01, peak: 0.07, decay: 0.2, type: 'sine' as OscillatorType },
+      { mult: 5.02, peak: 0.035, decay: 0.13, type: 'sine' as OscillatorType },
+    ];
+    const sources: AudioScheduledSourceNode[] = [];
+    let endTime = 0;
+    partials.forEach(({ mult, peak, decay, type }) => {
+      const osc = this.tone(ctx, type, f * mult, mult === 1 ? -2 : 0);
+      const gain = this.percGain(ctx, t, peak * velocity, 0.005, decay);
+      osc.connect(gain).connect(filter);
+      osc.start(t);
+      sources.push(osc);
+      endTime = Math.max(endTime, t + decay + 0.03);
+    });
+
+    const pick = this.noiseSource(ctx, this.whiteNoise);
+    const pickFilter = ctx.createBiquadFilter();
+    pickFilter.type = 'bandpass';
+    pickFilter.frequency.value = clamp(f * 2.6, 500, 3000);
+    pickFilter.Q.value = 1.1;
+    const pickGain = this.percGain(ctx, t, 0.11 * velocity, 0.002, 0.032);
+    pick.connect(pickFilter).connect(pickGain).connect(filter);
+    pick.start(t, Math.random() * 1.5);
+    sources.push(pick);
+    this.finish(out, sources, endTime);
+  }
+
+  private voicePad(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const gate = Math.max(0.7, stepDur * inst.sustainSteps);
+    const cutoff = clamp(f * 5.4, 460, 1700);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff * 0.6, t);
+    filter.frequency.linearRampToValueAtTime(cutoff, t + 1.1);
+    filter.Q.value = 0.6;
+
+    const amp = this.sustainGain(ctx, t, 0.88 * velocity, 0.34, 0.55, 0.68, t + gate, 1.75);
+    filter.connect(amp.node).connect(out);
+
+    const sawA = this.tone(ctx, 'sawtooth', f, -6);
+    const sawB = this.tone(ctx, 'sawtooth', f, 6);
+    const sub = this.tone(ctx, 'sine', f * 0.5);
+    const gA = ctx.createGain();
+    const gB = ctx.createGain();
+    const gSub = ctx.createGain();
+    gA.gain.value = 0.15;
+    gB.gain.value = 0.15;
+    gSub.gain.value = 0.2;
+    sawA.connect(gA).connect(filter);
+    sawB.connect(gB).connect(filter);
+    sub.connect(gSub).connect(filter);
+    sawA.start(t);
+    sawB.start(t);
+    sub.start(t);
+    this.finish(out, [sawA, sawB, sub], amp.endTime);
+  }
+
+  private voiceDrone(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const gate = Math.max(0.9, stepDur * inst.sustainSteps);
+    const cutoff = clamp(f * 4.2, 250, 900);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoff;
+    filter.Q.value = 0.7;
+
+    const lfo = this.tone(ctx, 'sine', 0.16);
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = cutoff * 0.18;
+    lfo.connect(lfoDepth).connect(filter.frequency);
+
+    const amp = this.sustainGain(ctx, t, 0.92 * velocity, 0.72, 0.8, 0.8, t + gate, 2.15);
+    filter.connect(amp.node).connect(out);
+
+    const sine = this.tone(ctx, 'sine', f);
+    const gSine = ctx.createGain();
+    gSine.gain.value = 0.42;
+    const reed = this.tone(ctx, 'sawtooth', f, 5);
+    const gReed = ctx.createGain();
+    gReed.gain.value = 0.13;
+    sine.connect(gSine).connect(filter);
+    reed.connect(gReed).connect(filter);
+
+    sine.start(t);
+    reed.start(t);
+    lfo.start(t);
+    this.finish(out, [sine, reed, lfo], amp.endTime);
+  }
+
+  private voiceBass(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const f = frequencyFor(inst, offset);
+    const gate = Math.max(0.16, stepDur * inst.sustainSteps);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.driveCurve;
+    shaper.oversample = '2x';
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = clamp(f * 8, 340, 980);
+    filter.Q.value = 0.8;
+
+    const amp = this.sustainGain(ctx, t, 0.9 * velocity, 0.014, 0.24, 0.64, t + gate, 0.32);
+    shaper.connect(filter).connect(amp.node).connect(out);
+
+    const sine = this.tone(ctx, 'sine', f);
+    const tri = this.tone(ctx, 'triangle', f, 3);
+    const gSine = ctx.createGain();
+    const gTri = ctx.createGain();
+    gSine.gain.value = 0.58;
+    gTri.gain.value = 0.24;
+    sine.connect(gSine).connect(shaper);
+    tri.connect(gTri).connect(shaper);
+    sine.start(t);
+    tri.start(t);
+    this.finish(out, [sine, tri], amp.endTime);
+  }
+
+  private voiceRain(
+    out: GainNode,
+    inst: Instrument,
+    offset: number,
+    t: number,
+    velocity: number,
+    stepDur: number,
+  ): void {
+    const ctx = this.ctx!;
+    const cutoff = clamp(cutoffFor(inst, offset), 240, 8500);
+    const gate = Math.max(0.28, stepDur * inst.sustainSteps);
+    const sources: AudioScheduledSourceNode[] = [];
+    let endTime = 0;
+
+    // Layered wash.
+    const white = this.noiseSource(ctx, this.whiteNoise);
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = cutoff;
+    band.Q.value = 0.65;
+    const wash = this.sustainGain(ctx, t, 0.34 * velocity, 0.09, 0.26, 0.62, t + gate, 0.6);
+    white.connect(band).connect(wash.node).connect(out);
+    white.start(t, Math.random() * 1.4);
+    sources.push(white);
+    endTime = Math.max(endTime, wash.endTime);
+
+    const pink = this.noiseSource(ctx, this.pinkNoise);
+    const lowPass = ctx.createBiquadFilter();
+    lowPass.type = 'bandpass';
+    lowPass.frequency.value = cutoff * 0.58;
+    lowPass.Q.value = 0.4;
+    const lowGain = ctx.createGain();
+    lowGain.gain.value = 0.55;
+    pink.connect(lowPass).connect(lowGain).connect(wash.node);
+    pink.start(t, Math.random() * 1.4);
+    sources.push(pink);
+
+    // A few pitched droplets give the wash a "rain on glass" character.
+    const drops = 4;
+    for (let i = 0; i < drops; i++) {
+      const dropTime = t + 0.03 + Math.random() * Math.min(0.55, gate);
+      const dropFreq = clamp(cutoff * (1.5 + Math.random() * 1.9), 780, 6200);
+      const drop = this.tone(ctx, 'sine', dropFreq);
+      const dropGain = this.percGain(ctx, dropTime, (0.022 + Math.random() * 0.018) * velocity, 0.003, 0.055 + Math.random() * 0.04);
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.random() * 1.4 - 0.7;
+      drop.connect(dropGain).connect(pan).connect(out);
+      drop.start(dropTime);
+      sources.push(drop);
+      endTime = Math.max(endTime, dropTime + 0.12);
+    }
+
+    this.finish(out, sources, endTime);
+  }
+
+  private voiceShaker(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
+    const ctx = this.ctx!;
+    const cutoff = clamp(cutoffFor(inst, offset), 1300, 12000);
+    const highpass = ctx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 1500;
+    highpass.Q.value = 0.5;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = cutoff;
+    band.Q.value = 0.95;
+
+    const mix = ctx.createGain();
+    mix.gain.value = 1;
+    highpass.connect(band).connect(mix).connect(out);
+
+    const burstA = this.noiseSource(ctx, this.whiteNoise);
+    const envA = this.percGain(ctx, t, 0.4 * velocity, 0.003, 0.085);
+    burstA.connect(envA).connect(mix);
+    burstA.start(t, Math.random() * 1.5);
+
+    const burstB = this.noiseSource(ctx, this.whiteNoise);
+    const envB = this.percGain(ctx, t + 0.036, 0.13 * velocity, 0.002, 0.045);
+    burstB.connect(envB).connect(mix);
+    burstB.start(t + 0.036, Math.random() * 1.5);
+
+    this.finish(out, [burstA, burstB], t + 0.22);
+  }
+}
+
+export type { InstrumentKind };

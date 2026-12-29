@@ -1,0 +1,181 @@
+import { useEffect, useRef } from 'react';
+import { ArrowUpRight, Dices, Ear, EarOff, Eraser, Redo2, Share2, Undo2, X } from 'lucide-react';
+
+interface ToolsDrawerProps {
+  canUndo: boolean;
+  canRedo: boolean;
+  hoverSound: boolean;
+  audioUnlocked: boolean;
+  muted: boolean;
+  onShuffle: () => void;
+  onClear: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onHoverToggle: () => void;
+  onShare: () => void;
+  onClose: () => void;
+}
+
+export function ToolsDrawer({
+  canUndo,
+  canRedo,
+  hoverSound,
+  audioUnlocked,
+  muted,
+  onShuffle,
+  onClear,
+  onUndo,
+  onRedo,
+  onHoverToggle,
+  onShare,
+  onClose,
+}: ToolsDrawerProps) {
+  const drawerRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeRef.current?.focus();
+
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !drawerRef.current) return;
+      const focusable = Array.from(
+        drawerRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !drawerRef.current.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !drawerRef.current.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleKey, true);
+    return () => {
+      window.removeEventListener('keydown', handleKey, true);
+      document.body.style.overflow = previousOverflow;
+      previous?.focus?.();
+    };
+  }, [onClose]);
+
+  const audioText = !audioUnlocked
+    ? 'Audio arms on your first click or key press.'
+    : muted
+      ? 'Master sound is muted — click LIVE to unmute.'
+      : 'Audio is live and ready to loop.';
+
+  return (
+    <div className="drawerLayer">
+      <div
+        className="drawerBackdrop"
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+      />
+      <aside className="toolsDrawer" role="dialog" aria-modal="true" aria-labelledby="tools-title" ref={drawerRef}>
+        <div className="drawerTop">
+          <div>
+            <span className="drawerEyebrow">Toolbox</span>
+            <h2 id="tools-title">Make some noise.</h2>
+          </div>
+          <button type="button" className="drawerClose" onClick={onClose} aria-label="Close toolbox" ref={closeRef}>
+            <X size={18} />
+          </button>
+        </div>
+
+        <button type="button" className="toolShuffle" onClick={onShuffle} title="Generate a fresh groove with your current row voices">
+          <span className="toolShuffleIcon" aria-hidden="true">
+            <Dices size={20} />
+          </span>
+          <span className="toolText">
+            <strong>Shuffle</strong>
+            <small>Fresh groove, same row voices</small>
+          </span>
+          <ArrowUpRight size={18} aria-hidden="true" />
+        </button>
+
+        <div className="toolRow">
+          <button type="button" className="toolSquare" onClick={onUndo} disabled={!canUndo}>
+            <Undo2 size={16} aria-hidden="true" />
+            <span>Undo</span>
+            <kbd>⌘Z</kbd>
+          </button>
+          <button type="button" className="toolSquare" onClick={onRedo} disabled={!canRedo}>
+            <Redo2 size={16} aria-hidden="true" />
+            <span>Redo</span>
+            <kbd>⇧⌘Z</kbd>
+          </button>
+        </div>
+
+        <button type="button" className="toolLine" onClick={onShare}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <Share2 size={17} />
+          </span>
+          <span className="toolText">
+            <strong>Share loop</strong>
+            <small>Copy a link with tiles, voices and tuning</small>
+          </span>
+        </button>
+
+        <button type="button" className="toolLine toolDanger" onClick={onClear}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <Eraser size={17} />
+          </span>
+          <span className="toolText">
+            <strong>Clear tiles</strong>
+            <small>Keeps voices and tuning — Undo restores</small>
+          </span>
+        </button>
+
+        <div className="drawerSection">
+          <span className="drawerSecLabel">Playback</span>
+          <button
+            type="button"
+            className="toolToggle"
+            role="switch"
+            aria-checked={hoverSound}
+            onClick={onHoverToggle}
+          >
+            <span className="toolLineIcon" aria-hidden="true">
+              {hoverSound ? <Ear size={17} /> : <EarOff size={17} />}
+            </span>
+            <span className="toolText">
+              <strong>Hover sounds</strong>
+              <small>{hoverSound ? 'Gliding over tiles plays each note' : 'Hover previews are silent'}</small>
+            </span>
+            <span className={`switch ${hoverSound ? 'is-on' : ''}`} aria-hidden="true">
+              <i />
+            </span>
+          </button>
+          <p className={`audioNote ${audioUnlocked && !muted ? 'is-live' : ''}`}>
+            <span className="statusDot" aria-hidden="true" />
+            {audioText}
+          </p>
+        </div>
+
+        <div className="drawerFoot">
+          <span>
+            <kbd>Space</kbd> play / pause
+          </span>
+          <span>
+            <kbd>M</kbd> mute master
+          </span>
+          <span>Loops autosave on this device.</span>
+        </div>
+      </aside>
+    </div>
+  );
+}

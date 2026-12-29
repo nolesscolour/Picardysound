@@ -1,0 +1,74 @@
+# Grooveby — working notes for Claude
+
+Grooveby is a browser-based "pocket groovebox": a 16-step × 10-row tile sequencer with 18 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a cream toy-device UI with a dark rotary control deck, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
+
+## Commands
+
+```bash
+npm install
+npm run dev       # http://127.0.0.1:5173
+npm run build     # tsc --noEmit && vite build (PWA service worker generated)
+npm run preview   # http://127.0.0.1:4173 serves dist/
+npm test          # vitest run (state/share codec, shuffle, theory helpers)
+```
+
+No linter is configured. `npm run build` is the type-check gate.
+
+## Architecture map
+
+- `src/App.tsx` — all orchestration: state/history wiring, audio arming + previews, tile/pointer/keyboard handlers, picker/mute/shuffle/share handlers, global shortcuts, top bar, toast, `ControlDeck`/`InstrumentPicker`/`ToolsDrawer`/`InfoModal` mounting.
+- `src/components/Board.tsx` — standard 10×16 board and transposed board (10 columns × 16 steps) with row headers, note pills, `M` mute buttons, row inspector, roving tile focus.
+- `src/components/Controls.tsx` — `ControlDeck`: Tempo, Tune (Instrument/Tile scope knob, ± nudge buttons, Reset), Level (volume + master mute), Monitor (16 step LEDs). Knobs are SVG dials with overlaid native `<input type="range">` for pointer + keyboard accessibility.
+- `src/components/InstrumentPicker.tsx` — portal popover anchored to the row (bottom sheet ≤620px), stays open on selection for auditioning, includes mute toggle + Done, arrow/Home/End navigation, Tab trap, Esc close, focus restore. Muted rows do not audition.
+- `src/components/ToolsDrawer.tsx` — hamburger/gear drawer: Shuffle, Undo/Redo, Share loop, Clear tiles, Hover sounds switch, audio status, focus trap.
+- `src/components/InfoModal.tsx` — field guide dialog (focus trap, Esc, backdrop close).
+- `src/data/instruments.ts` — 18 voices across `house` (kick, clap, hat, ohat, acid, organ, stab), `synth` (kalimba, bells, piano, guitar, pad, breath, drone, bass), `texture` (rain, shaker, rim). `ROWS = 10`, `DEFAULT_ROW_INSTRUMENTS = [kick, clap, hat, acid, organ, stab, kalimba, piano, rain, shaker]`, `DEFAULT_BPM = 106`, `PITCH_RANGE = 12`. Pitched voices use semitones; noise/texture voices treat offsets as filter-cutoff/tone steps.
+- `src/data/shuffle.ts` — instrument-aware shuffle generator (`stepsFor(kind)`), `generateShuffleSteps`, `patternFromShuffle`, `SHUFFLE_TEMPOS = [88, 96, 102, 106, 112, 118, 122]`. Shuffle keeps row voices, clears mutes + tuning, replaces tiles.
+- `src/audio/engine.ts` — Web Audio graph and all 18 procedural voices; `trigger(kind, offset, when, stepDur, velocity)` and `triggerPreview(kind, offset, stepDur, velocity)` take `InstrumentKind`, not row index. Previews are rate-limited/deduped. Reverb bus → compressor → master gain → analyser.
+- `src/audio/theory.ts` — `clamp`, `midiToFreq`, `midiToName`, `formatHz`, `formatSigned`.
+- `src/hooks/useSequencer.ts` — look-ahead scheduler (worker ticker from `lib/ticker.ts` + AudioContext clock) and rAF playhead; skips `rowMuted` rows, resolves the instrument per row from `pattern.rowInstruments`.
+- `src/hooks/usePatternHistory.ts` — gesture-aware undo/redo (80 entries, coalescing for knob ramps); `patternKey` includes `rowInstruments` and `rowMuted`. Call `endGesture()` before discrete undo/redo.
+- `src/hooks/useMediaQuery.ts` — board orientation switch.
+- `src/lib/state.ts` — v2 schema, coercion, persistence, binary share codec.
+- `src/styles.css` — the entire design system (~3600 lines) and responsive rules.
+
+## State & share invariants (`src/lib/state.ts`)
+
+- `PatternSnapshot = { tiles: boolean[10][16], rowPitch: number[10], cellPitch: (number|null)[10][16], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], bpm: number }`
+- `AppState` adds `volume` (default `0.68`) and `hoverSound` (default `true`).
+- `STORAGE_KEY = 'grooveby-state-v2'`; autosave writes the whole `AppState` via effect in `App.tsx`.
+- BPM bounds `BPM_MIN = 50`, `BPM_MAX = 128`; out-of-range values clamp.
+- Share codec version `2`, `MIN_SHARE_BYTES = 45`. Byte layout: `[version, bpm, rowPitch×10 (offset + 12), tiles low/high ×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount, (row, step, offset+12)×n]` → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
+- Deliberately removed from v1: focus timer/session, presets, chime, `formatCountdown`, `useFocusTimer`, `presets.ts`, `MobileDeck`, left tool rail. `coerceAppState` ignores legacy `presetId`/`durationMin`. Do not reintroduce them; tests assert their absence.
+- Share links are origin-relative (`window.location.origin + pathname + search + #p=…`).
+
+## Audio arming rules
+
+- Browsers require a gesture. `engine.unlock()` is called on first pointer/key gesture globally, but any gesture targeting `.pulsePill` is excluded in the capture listener because the pulse pill handles unlocking in its own `onClick` (guarded by `pulseArmGuardRef` set on pointerdown/keydown capture). This prevents ARM double-firing as a mute.
+- Pulse pill states: `ARM` (locked, yellow) → `LIVE` (green, click to mute master) → `MUTED` (red, click to unmute). Note: check exact classes `.pulsePill.is-locked/.is-live/.is-muted`.
+- If every sounding tile disappears or every unmuted row is muted while playing, playback pauses cleanly with a toast (`Loop paused — no unmuted notes left.`).
+- Adding a voice: add id to `InstrumentKind`, entry to `INSTRUMENTS`, `stepsFor` case in `shuffle.ts`, engine voice in `audio/engine.ts`, and ensure `describeOffset`/`velocityFor` handle it. Update `theory.test.ts` counts.
+
+## UI & responsive rules
+
+- Palette/tokens at top of `src/styles.css`: warm cream shell, ink `#24211b`, olive/yellow/red/green/coral chunky buttons with ink borders and hard offset shadows; tiles coloured per voice via `--row-color`. Dark `.controlDeck` with blue focus rings.
+- Top bar: brand mark + lowercase wordmark `grooveby` + "POCKET GROOVEBOX" tag; `EDIT ROW/TILE` scope pill; pulse pill; red stop; round black play; hamburger; GUIDE pill; gear. Both hamburger and gear open `ToolsDrawer`. `.brandName` is reduced at ≤620px (22px), ≤380px (19px, mark 30px) and short landscape (18px) because the wordmark is long — re-verify 320/390px widths if changing.
+- Board transposes via `useMediaQuery('(max-width: 860px) and (orientation: portrait), (max-width: 599px) and (orientation: landscape)')`. Transposed view has a row inspector with voice picker, mute, note readout; live pitch tuning happens in the deck's Tune module after selecting a header/row.
+- Picker becomes a bottom sheet at ≤620px; deck collapses to 2×2 grid on narrow screens; `@media (max-width: 380px)` compacts deck/top bar; `@media (max-height: 540px) and (orientation: landscape)` compacts the standard board so it fits above the fold at 844×390 and 667×375 (deck scrolls below); ≤599px landscape hides brand text and GUIDE pill.
+- Touch: pointer handling in `App.tsx` + `Board.tsx` distinguishes taps from swipes (vertical swipes scroll, never paint); top bar is sticky ≤620px. Keep this working if touching tile handlers.
+- Accessibility: native buttons, `aria-pressed` states, roving tab index on tiles, visible `:focus-visible` rings, labelled range inputs with `aria-valuetext`, live regions for tuning/toasts, focus-trapped dialogs with focus restore. Shortcuts: `Space` play/pause (ignored when a focused button handles it via `:focus-visible`), arrows/Home/End/Enter on tiles, Shift/Alt-click selects without toggling, Cmd/Ctrl+Z undo, Shift+Cmd/Ctrl+Z or Ctrl+Y redo, `M` master mute, `?` guide, Esc closes dialogs/drawer/picker. Global shortcuts are disabled while guide/drawer/picker is open.
+
+## Persistence, PWA, metadata
+
+- `index.html`: title `Grooveby — Pocket groovebox`, cream theme-color `#f7efdf`, meta/OG descriptions, favicon `/favicon.svg`, apple-touch-icon `/icon-192.png`.
+- `vite.config.ts`: `VitePWA` manifest name `Grooveby — Pocket Groovebox`, short_name `Grooveby`, theme `#f7efdf`, background `#eedfc7`, icons 192 + 512 (any + maskable). Workbox precaches js/css/html/svg/png/woff2; offline app shell verified.
+- `public/favicon.svg` is the cream tile-grid mark; `public/icon-192.png` / `icon-512.png` are grid marks.
+- `package.json` name `grooveby`.
+
+## Gotchas
+
+- The folder is a git repo with an initial baseline commit; commit changes with clear messages.
+- `.preview/` is pre-existing and must not be modified or committed (it is git-ignored).
+- No test runner for DOM/audio exists in the repo; `npm test` is pure unit tests. End-to-end checks were run with ad-hoc Playwright + local Chrome. After changes, at minimum run `npm test` and `npm run build`, and manually verify the dev server in a browser at desktop, 390px portrait, 320px portrait, and 844×390 landscape.
+- `dist/` is the build output; rebuild before checking `npm run preview` because preview serves `dist/` from disk.
+- The share codec is binary and versioned — bump `SHARE_VERSION` / add migration rather than silently changing the byte layout.

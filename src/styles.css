@@ -18,6 +18,9 @@
   --key: linear-gradient(#2a2b2e, #222326);
   --key-edge: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 0 0 1px #0c0c0d, 0 2px 4px rgba(0, 0, 0, 0.35);
   --bone-key: linear-gradient(#f3f0e8, #ddd8cb);
+  /* Light means running, never merely selected. */
+  --glow: 0 0 9px rgba(255, 238, 208, 0.55), 0 0 30px rgba(255, 222, 170, 0.34);
+  --glow-warn: 0 0 9px rgba(238, 106, 87, 0.65), 0 0 32px rgba(238, 106, 87, 0.42);
   --recess: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.055);
   --label-w: clamp(196px, 16vw, 270px);
   --side: 14px;
@@ -116,6 +119,15 @@ kbd {
   white-space: nowrap;
 }
 
+/* Set on the parts themselves, because it needs the colour of the sound they hold. */
+.tile,
+.held,
+.pad,
+.noteKey,
+.homeTray .is-on {
+  --glow-sound: 0 0 9px color-mix(in srgb, var(--row-color) 65%, transparent), 0 0 32px color-mix(in srgb, var(--row-color) 48%, transparent);
+}
+
 /* ---------------------------------- keys --------------------------------- */
 
 .key {
@@ -142,6 +154,21 @@ kbd {
   color: var(--ink);
   background: var(--bone-key);
   box-shadow: inset 0 1px 0 #fff, 0 0 0 1px #0c0c0d, 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+
+.key.is-live,
+.key[aria-pressed='true']:not(.muteKey, .recordKey),
+.segment button.is-live[aria-pressed='true'] {
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px #0c0c0d, var(--glow);
+}
+
+.key,
+.holdKey,
+.pad,
+.noteKey {
+  transition: box-shadow 140ms ease-out;
 }
 
 .key:active:not(:disabled) {
@@ -336,6 +363,160 @@ kbd {
   opacity: 0.4;
 }
 
+/* ---------------------------------- home --------------------------------- */
+
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(20px, 4vh, 44px);
+  height: 100dvh;
+  padding: calc(var(--side) + env(safe-area-inset-top)) calc(var(--side) + env(safe-area-inset-right)) calc(clamp(18px, 4vh, 40px) + env(safe-area-inset-bottom))
+    calc(var(--side) + env(safe-area-inset-left));
+  background: linear-gradient(#1c1c1f, var(--body) 90px);
+}
+
+.homeTray {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: clamp(3px, 0.5vw, 7px);
+  min-height: 0;
+  padding: clamp(8px, 1vw, 14px);
+  border-radius: var(--radius);
+  background: var(--well);
+  box-shadow: var(--recess);
+}
+
+.homeTray i {
+  position: relative;
+  border-radius: 2px;
+  background: var(--off);
+}
+
+.homeTray .is-on {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--row-color) 62%, #1b1c1e);
+}
+
+/* The lit version sits on top and only its opacity moves, so a whole board costs next to nothing. */
+.homeTray .is-on::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--row-color);
+  box-shadow: var(--glow-sound);
+  opacity: 0;
+  animation: homeStep var(--bar) linear calc(var(--step) * var(--bar) / 16) infinite;
+}
+
+@keyframes homeStep {
+  0% {
+    opacity: 1;
+  }
+  6% {
+    opacity: 0.9;
+  }
+  30%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.homeFoot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px 48px;
+}
+
+.homeWords h1 {
+  margin-left: -0.05em;
+  font-size: clamp(40px, 8.4vw, 116px);
+  font-weight: 540;
+  font-stretch: 118%;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+}
+
+.homeWords p {
+  margin-top: clamp(10px, 1.6vh, 18px);
+  color: var(--dim);
+  font-size: clamp(15px, 1.5vw, 18px);
+}
+
+.homeActions {
+  display: flex;
+  gap: 10px;
+}
+
+.homeKey {
+  min-width: 148px;
+  height: 60px;
+  padding: 0 24px;
+  background: var(--key);
+  box-shadow: var(--key-edge);
+  font-size: 17px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.homeKey.is-main {
+  color: var(--ink);
+  background: var(--bone-key);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px #0c0c0d, var(--glow);
+}
+
+.homeKey:active {
+  transform: translateY(1px);
+}
+
+@media (max-width: 900px) and (orientation: portrait) {
+  .homeActions,
+  .homeWords {
+    width: 100%;
+  }
+
+  .homeKey {
+    flex: 1;
+    min-width: 0;
+    padding: 0 10px;
+  }
+
+  .homeWords h1 {
+    font-size: 13.2vw;
+  }
+}
+
+@media (max-height: 560px) {
+  .home {
+    gap: 14px;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .homeFoot {
+    flex-wrap: nowrap;
+  }
+
+  .homeWords h1 {
+    font-size: clamp(30px, 5.4vw, 52px);
+  }
+
+  .homeWords p {
+    margin-top: 6px;
+    font-size: 14px;
+  }
+
+  .homeKey {
+    min-width: 116px;
+    height: 48px;
+    padding: 0 16px;
+    font-size: 15px;
+  }
+}
+
 /* -------------------------------- console -------------------------------- */
 
 .console {
@@ -362,6 +543,11 @@ kbd {
   font-weight: 560;
   font-stretch: 118%;
   letter-spacing: -0.01em;
+}
+
+.wordmark button {
+  padding: 10px 0;
+  letter-spacing: inherit;
 }
 
 .pageTabs {
@@ -631,7 +817,9 @@ kbd {
 .beatGroup:nth-child(odd) .tile.is-on[data-now] {
   color: var(--ink);
   background: var(--row-color);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 16px color-mix(in srgb, var(--row-color) 38%, transparent);
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), var(--glow-sound);
 }
 
 .is-row-muted .tile.is-on,
@@ -1052,8 +1240,10 @@ kbd {
 }
 
 .held[data-now] {
+  z-index: 1;
   color: var(--ink);
   background: var(--row-color);
+  box-shadow: var(--glow-sound);
 }
 
 .is-row-muted .held {
@@ -1132,7 +1322,9 @@ kbd {
 .pad.is-down {
   color: var(--ink);
   background: var(--row-color);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 26px color-mix(in srgb, var(--row-color) 40%, transparent);
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), var(--glow-sound);
 }
 
 .pad:focus-visible {
@@ -1244,7 +1436,9 @@ kbd {
 .recordKey[aria-pressed='true'] {
   color: var(--ink);
   background: var(--warn);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px #0c0c0d;
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px #0c0c0d, var(--glow-warn);
 }
 
 .recordKey[aria-pressed='true'] i {
@@ -1520,7 +1714,8 @@ kbd {
 .holdKey[aria-pressed='true'] {
   color: var(--ink);
   background: var(--bone-key);
-  box-shadow: inset 0 1px 0 #fff, 0 0 20px rgba(232, 228, 218, 0.22);
+  z-index: 1;
+  box-shadow: inset 0 1px 0 #fff, var(--glow);
 }
 
 .holdKey[aria-pressed='true'] small {
@@ -2040,7 +2235,9 @@ kbd {
 .noteKey.is-down {
   color: var(--ink);
   background: var(--row-color);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 22px color-mix(in srgb, var(--row-color) 40%, transparent);
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), var(--glow-sound);
 }
 
 .noteKey:focus-visible {
@@ -2141,6 +2338,7 @@ kbd {
 .bigRecord.is-on {
   color: var(--ink);
   background: var(--warn);
+  box-shadow: var(--glow-warn);
 }
 
 .bigRecord.is-on svg {

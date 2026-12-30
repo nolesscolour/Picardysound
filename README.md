@@ -14,6 +14,8 @@ npm test          # unit tests (Vitest)
 
 ## How to play
 
+**Home.** Opening the app shows your loop running past as light. Keep going, or start a new beat. A shared link opens with Play it. Press the name at the top, or Tools, then Home page, to come back.
+
 **Beat.** Ten rows of sounds, sixteen steps to a bar. Tap or drag to place tiles. Drag a lit tile up or down to change its note, or sideways to erase. Press a sound's name to swap it, its note to tune the row, or `M` to mute it.
 
 **Layers.** For sounds that last. Press + to add a layer and pick its sound, up to sixteen. Drag along its line to hold a sound for that long. Drag either end to stretch it, the middle to move it, or up and down to change its note. Double-press or `Delete` removes it. The ⋯ beside a layer changes its sound, duplicates, mutes or deletes it. Layers loop with the tiles, and Shuffle here writes chords in your key.

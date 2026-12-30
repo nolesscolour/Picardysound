@@ -17,6 +17,7 @@ No linter is configured. `npm run build` is the type-check gate.
 ## Architecture map
 
 - `src/App.tsx`: state and history wiring, page (`beat`/`layers`/`pads`) and panel state, previews, shortcuts, header, dock.
+- `src/components/Home.tsx`: the way in. Shows when the app is opened, not on a refresh (`picardy-inside` in sessionStorage), and always for a shared link. The console stays mounted but `hidden` behind it, and shortcuts are off. The wordmark and Tools lead back.
 - `src/components/Board.tsx`: tile board. One DOM for both directions; `.is-tall` turns the grid on its side in CSS. Rows are memoised.
 - `src/components/LanesView.tsx`: the Layers page (called lanes in code). Starts empty; `+` adds a layer (up to 16) on the home note, `LaneMenu.tsx` holds its options and Delete. Rules live in `lib/lanes.ts`. Keep lines at least 38px tall: the owner plays this on an iPad.
 - `src/components/PadsView.tsx`, `hooks/usePads.ts`, `lib/pads.ts`: 16 pads, each `{kind, offset}`; Play/Tune, repeat, sets, spread, recording to the board. The bank is stored under `picardy-pads-v1`, not in the loop or share links.
@@ -100,6 +101,7 @@ No linter is configured. `npm run build` is the type-check gate.
 ## UI & responsive rules
 
 - Look: one dark body lit from above, trays cut into it, soft dark keys. Tokens sit at the top of `src/styles.css`. Neutral bone marks active controls. **Colour only ever means sound family** (`FAMILY_COLORS` in `data/instruments.ts`), except `--warn` for recording and faults.
+- Glow (`--glow`, `--glow-sound`, `--glow-warn`) means running or sounding now: play, held effects, cue, repeat, recording, notes. A chosen option gets the bone fill and no glow. `--glow-sound` must be declared on the element that knows `--row-color`, not on `:root`.
 - A lit ring means placed, a full light means sounding. Keep that for any new tile, pad or note.
 - Font is Archivo Variable. Drums show how far they are tuned (`0`, `+5`), never hertz.
 - The app always fits the window. Board on top, dock at the bottom, controls panel in the dock (`H`, a tap or a swipe down on its Hide controls bar closes it; closed by default on touch screens). At 860px wide or 560px tall and under, the panel slides over the tiles instead of squeezing them.

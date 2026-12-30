@@ -103,7 +103,7 @@ export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker, onR
           <span>Repeat</span>
           <div className="segment">
             {REPEATS.map(({ steps, label }) => (
-              <button type="button" key={steps} aria-pressed={pads.repeat === steps} onClick={() => pads.setRepeat(steps)}>
+              <button type="button" key={steps} aria-pressed={pads.repeat === steps} className={steps && pads.repeat === steps ? 'is-live' : undefined} onClick={() => pads.setRepeat(steps)}>
                 {label}
               </button>
             ))}

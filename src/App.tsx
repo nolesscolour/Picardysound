@@ -3,6 +3,7 @@ import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, Square, Undo2 
 import { Board, type BoardActions, type Cell } from './components/Board';
 import { CuePanel } from './components/CuePanel';
 import { CueStrip } from './components/CueStrip';
+import { Home } from './components/Home';
 import { InfoModal } from './components/InfoModal';
 import { InstrumentPicker } from './components/InstrumentPicker';
 import { LanesView, nextNoteOffset, type LaneSelection } from './components/LanesView';
@@ -22,7 +23,7 @@ import { useEvent } from './hooks/useEvent';
 import { useMidi } from './hooks/useMidi';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePads } from './hooks/usePads';
-import { usePatternHistory } from './hooks/usePatternHistory';
+import { patternKey, usePatternHistory } from './hooks/usePatternHistory';
 import { usePerform } from './hooks/usePerform';
 import { useSequencer } from './hooks/useSequencer';
 import { useTileGestures } from './hooks/useTileGestures';
@@ -45,6 +46,7 @@ import {
   BPM_MIN,
   barsIn,
   countActiveTiles,
+  createDefaultPattern,
   createDefaultState,
   decodeShare,
   encodeShare,
@@ -91,6 +93,7 @@ interface BootState {
   hoverSound: boolean;
   notice: string | null;
   stripHash: boolean;
+  shared: boolean;
 }
 
 function patternOf(state: AppState): PatternSnapshot {
@@ -107,6 +110,7 @@ function readBootState(): BootState {
       hoverSound: defaults.hoverSound,
       notice: null,
       stripHash: false,
+      shared: false,
     };
   }
   const base = loadStoredState() ?? defaults;
@@ -118,8 +122,9 @@ function readBootState(): BootState {
       return {
         pattern: shared,
         ...prefs,
-        notice: 'Shared loop loaded. Press play to hear it.',
+        notice: null,
         stripHash: true,
+        shared: true,
       };
     }
     return {
@@ -127,10 +132,23 @@ function readBootState(): BootState {
       ...prefs,
       notice: 'That share link looked damaged, so we loaded your last loop.',
       stripHash: true,
+      shared: false,
     };
   }
-  return { pattern: patternOf(base), ...prefs, notice: null, stripHash: false };
+  return { pattern: patternOf(base), ...prefs, notice: null, stripHash: false, shared: false };
 }
+
+const INSIDE_KEY = 'picardy-inside';
+/** Refreshing while you work keeps you at work. Opening the app again starts at the home page. */
+function wasInside(): boolean {
+  try {
+    return window.sessionStorage.getItem(INSIDE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+const UNTOUCHED = patternKey(createDefaultPattern());
 
 function firstActiveCell(pattern: PatternSnapshot): Cell {
   for (let row = 0; row < pattern.tiles.length; row++) {
@@ -156,6 +174,8 @@ export default function App() {
   const hoverSoundRef = useRef(hoverSound);
   hoverSoundRef.current = hoverSound;
   const [muted, setMuted] = useState(false);
+  const [home, setHome] = useState(() => boot.shared || !wasInside());
+  const [isShared, setIsShared] = useState(boot.shared);
   const [rawSelection, setSelection] = useState<Cell>(() => firstActiveCell(boot.pattern));
   // Undo or a shorter loop can remove the bar that was selected.
   const loopSteps = stepsIn(pattern);
@@ -632,7 +652,7 @@ export default function App() {
     setKeysOpen(false);
   };
 
-  const dialogOpen = infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
+  const dialogOpen = home || infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
   /** A plugged-in keyboard plays whatever the page is about: pads, the selected layer or the selected row. */
   const midi = useMidi((note, isDown) => {
     const id = `midi-${note}`;
@@ -945,6 +965,35 @@ export default function App() {
     notify(`New beat at ${bpm} BPM. Your sounds and layers stay.`);
   };
 
+  /** In to the instrument, or back out to the home page. */
+  const goInside = (inside: boolean) => {
+    if (!inside) {
+      stopRecording();
+      releaseKeys();
+      pads.releaseAll();
+      perform.release();
+      stopSequencer();
+      setToolsOpen(false);
+      setIsShared(false);
+    }
+    setHome(!inside);
+    try {
+      if (inside) window.sessionStorage.setItem(INSIDE_KEY, '1');
+      else window.sessionStorage.removeItem(INSIDE_KEY);
+    } catch {
+      // Private mode: the home page just shows more often.
+    }
+  };
+
+  const startNewBeat = () => {
+    endGesture();
+    const fresh = createDefaultPattern();
+    applyPattern({ ...fresh, tiles: fresh.tiles.map((row) => row.map(() => false)) });
+    setPage('beat');
+    setSelection({ row: 0, step: 0 });
+    notify('Clean board. Tap a tile or press Shuffle. Undo brings your last loop back.');
+  };
+
   const handleClear = () => {
     endGesture();
     const current = patternRef.current;
@@ -1228,9 +1277,33 @@ export default function App() {
 
   return (
     <>
-      <div className="console">
+      {home && (
+        <Home
+          pattern={pattern}
+          shared={isShared}
+          started={patternKey(pattern) !== UNTOUCHED}
+          onEnter={() => goInside(true)}
+          onPlay={() => {
+            goInside(true);
+            void togglePlayback();
+          }}
+          onNew={() => {
+            goInside(true);
+            startNewBeat();
+          }}
+          onGuide={() => {
+            goInside(true);
+            setInfoOpen(true);
+          }}
+        />
+      )}
+      <div className="console" hidden={home}>
         <header className="topBar">
-          <h1 className="wordmark">Picardysound</h1>
+          <h1 className="wordmark">
+            <button type="button" onClick={() => goInside(false)} aria-label="Picardysound home page" title="Home page">
+              Picardysound
+            </button>
+          </h1>
           <nav className="pageTabs" aria-label="Pages">
             {PAGES.map(({ id, label }) => (
               <button type="button" key={id} aria-current={page === id ? 'page' : undefined} onClick={() => goTo(id)}>
@@ -1378,7 +1451,7 @@ export default function App() {
             <div className="transport" role="group" aria-label="Transport">
               <button
                 type="button"
-                className="key is-bone playKey"
+                className={`key is-bone playKey ${isPlaying ? 'is-live' : ''}`}
                 onClick={() => void togglePlayback()}
                 aria-label={isPlaying ? 'Pause loop' : 'Play loop'}
                 title="Play / pause (Space)"
@@ -1456,6 +1529,7 @@ export default function App() {
         <ToolsDrawer
           midi={midi}
           updateReady={updateReady}
+          onHome={() => goInside(false)}
           canUndo={canUndo}
           canRedo={canRedo}
           hoverSound={hoverSound}

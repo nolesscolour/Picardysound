@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { MidiApi } from '../hooks/useMidi';
-import { CircleHelp, Ear, EarOff, Eraser, Headphones, KeyboardMusic, Maximize, Minimize, Redo2, RefreshCw, Share2, Undo2, X } from 'lucide-react';
+import { CircleHelp, Ear, EarOff, Eraser, Headphones, House, KeyboardMusic, Maximize, Minimize, Redo2, RefreshCw, Share2, Undo2, X } from 'lucide-react';
 
 const MIDI_TEXT: Record<MidiApi['state'], string> = {
   unsupported: 'Safari can’t use one. Chrome, Edge and Firefox on a computer can',
@@ -30,12 +30,14 @@ interface ToolsDrawerProps {
   updateReady: boolean;
   isFullscreen: boolean;
   onFullscreen: () => void;
+  onHome: () => void;
   onClose: () => void;
 }
 
 export function ToolsDrawer({
   midi,
   updateReady,
+  onHome,
   canUndo,
   canRedo,
   hoverSound,
@@ -194,6 +196,16 @@ export function ToolsDrawer({
             </span>
           </button>
         )}
+
+        <button type="button" className="toolLine" onClick={onHome}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <House size={17} />
+          </span>
+          <span className="toolText">
+            <strong>Home page</strong>
+            <small>Your loop stays saved</small>
+          </span>
+        </button>
 
         <button type="button" className="toolLine toolDanger" onClick={onClear}>
           <span className="toolLineIcon" aria-hidden="true">

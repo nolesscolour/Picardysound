@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { guessHeadphones, guessRoom, toOutputs } from '../audio/outputs';
 import { cellNote, cueCellNote, layersHaveSound, nextOffset, resolveNote, swingDelay } from './layers';
 import { createDefaultPattern, patternFromSteps, withBars } from './state';
+import { rollStep, type Roll } from './roll';
 import { swipeNotches } from './swipe';
 import { runSteps, type StepClock } from './stepClock';
 
@@ -148,5 +149,18 @@ describe('swipe to tune', () => {
     expect(swipeNotches(100, 90)).toBe(1);
     expect(swipeNotches(100, 100 - 7 - 17)).toBe(2);
     expect(swipeNotches(100, 100 + 7 + 33)).toBe(-3);
+  });
+});
+
+describe('looping a zone', () => {
+  it('repeats the zone you pressed in, then rejoins the running beat', () => {
+    const roll: Roll = { size: 4, start: null };
+    expect([6, 7, 8, 9, 10, 11, 12].map((step) => rollStep(step, roll))).toEqual([6, 7, 4, 5, 6, 7, 4]);
+    expect(rollStep(13, null)).toBe(13);
+  });
+
+  it('a quarter-beat loop sticks on one step', () => {
+    const roll: Roll = { size: 1, start: null };
+    expect([5, 6, 7].map((step) => rollStep(step, roll))).toEqual([5, 5, 5]);
   });
 });

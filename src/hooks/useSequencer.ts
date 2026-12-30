@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioEngine } from '../audio/engine';
 import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
 import { cellNote, cueCellNote, layersHaveSound, swingDelay, type PlaybackLayers } from '../lib/layers';
+import { rollStep, type Roll } from '../lib/roll';
 import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
 
@@ -9,6 +10,8 @@ type Mode = 'stopped' | 'playing' | 'paused';
 
 interface VisualEvent {
   step: number;
+  /** Step the room played, which differs while a zone is looping. */
+  liveStep: number;
   time: number;
 }
 
@@ -16,6 +19,12 @@ interface SequencerOptions {
   getLayers: () => PlaybackLayers;
   /** Runs just before the first step of every bar is scheduled. */
   onBar?: () => void;
+  /** The zone being looped in the room, if any. */
+  getRoll?: () => Roll | null;
+  /** Extra work per scheduled step, such as the count-in click. */
+  onSchedule?: (step: number, time: number, stepDur: number) => void;
+  /** Let an empty loop run, for recording from nothing. */
+  canRunEmpty?: () => boolean;
   onEmpty: () => void;
   onBlocked?: () => void;
 }
@@ -24,6 +33,10 @@ export interface SequencerApi {
   isPlaying: boolean;
   /** Steps since the loop started, not wrapped to the loop length. -1 when stopped. */
   playhead: number;
+  /** Same, but following any looped zone in the room. */
+  livePlayhead: number;
+  /** Step closest to what you are hearing now, or null when stopped. */
+  nearestStep: () => number | null;
   /** Start from step 0 (restarts if already playing). Returns true if playback started. */
   startFromTop: () => Promise<boolean>;
   /** Resume from the paused step, or start from the top when stopped. */
@@ -60,20 +73,14 @@ function velocityFor(inst: Instrument, step: number): number {
   }
 }
 
-export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: SequencerOptions): SequencerApi {
+export function useSequencer(options: SequencerOptions): SequencerApi {
   const engine = getAudioEngine();
   const [isPlaying, setIsPlaying] = useState(false);
-  const [playhead, setPlayhead] = useState(-1);
+  const [heads, setHeads] = useState({ playhead: -1, livePlayhead: -1 });
 
-  const getLayersRef = useRef(getLayers);
-  const onBarRef = useRef(onBar);
-  const onEmptyRef = useRef(onEmpty);
-  const onBlockedRef = useRef(onBlocked);
+  const optionsRef = useRef(options);
   useEffect(() => {
-    getLayersRef.current = getLayers;
-    onBarRef.current = onBar;
-    onEmptyRef.current = onEmpty;
-    onBlockedRef.current = onBlocked;
+    optionsRef.current = options;
   });
 
   const modeRef = useRef<Mode>('stopped');
@@ -89,14 +96,16 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
     const now = ctx.currentTime;
 
     runSteps(clockRef.current, now, now + 0.12, (step, time, late) => {
-      if (step % STEPS === 0) onBarRef.current?.();
-      const layers = getLayersRef.current();
+      if (step % STEPS === 0) optionsRef.current.onBar?.();
+      const layers = optionsRef.current.getLayers();
       // Both mixes share the room's tempo; a draft tempo takes effect when it is dropped.
       const stepDur = 60 / layers.live.bpm / 4;
       if (late) return stepDur;
+      const liveStep = rollStep(step, optionsRef.current.getRoll?.() ?? null);
+      optionsRef.current.onSchedule?.(step, time, stepDur);
 
       for (let row = 0; row < ROWS; row++) {
-        const live = cellNote(layers.live, row, step);
+        const live = cellNote(layers.live, row, liveStep);
         if (live !== null) {
           const inst = getInstrument(layers.live.rowInstruments[row]);
           engine.trigger(
@@ -104,7 +113,7 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
             live.offset,
             time + swingDelay(step, stepDur, layers.live.swing),
             stepDur,
-            velocityFor(inst, step),
+            velocityFor(inst, liveStep),
             'live',
             live.chord,
           );
@@ -124,7 +133,7 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
         }
       }
 
-      queueRef.current.push({ step, time });
+      queueRef.current.push({ step, liveStep, time });
       if (queueRef.current.length > 16) queueRef.current.splice(0, queueRef.current.length - 16);
       return stepDur;
     });
@@ -147,11 +156,11 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
     const ctx = engine.getContext();
     if (!ctx) return;
     const now = ctx.currentTime - engine.getSyncDelay();
-    let latest = -1;
+    let latest: VisualEvent | undefined;
     while (queueRef.current.length > 0 && queueRef.current[0].time <= now + 0.022) {
-      latest = queueRef.current.shift()!.step;
+      latest = queueRef.current.shift();
     }
-    if (latest !== -1) setPlayhead(latest);
+    if (latest) setHeads({ playhead: latest.step, livePlayhead: latest.liveStep });
     rafRef.current = requestAnimationFrame(animate);
   }, [engine]);
 
@@ -175,7 +184,7 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
     stopTicker();
     stopAnimation();
     queueRef.current = [];
-    setPlayhead(-1);
+    setHeads({ playhead: -1, livePlayhead: -1 });
     setIsPlaying(false);
   }, [stopAnimation, stopTicker]);
 
@@ -185,20 +194,20 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
     stopTicker();
     stopAnimation();
     queueRef.current = [];
-    setPlayhead(-1);
+    setHeads({ playhead: -1, livePlayhead: -1 });
     setIsPlaying(false);
   }, [stopAnimation, stopTicker]);
 
-  const hasNotes = useCallback(() => layersHaveSound(getLayersRef.current()), []);
+  const hasNotes = useCallback(() => layersHaveSound(optionsRef.current.getLayers()) || Boolean(optionsRef.current.canRunEmpty?.()), []);
 
   const startFromTop = useCallback(async (): Promise<boolean> => {
     if (!hasNotes()) {
-      onEmptyRef.current();
+      optionsRef.current.onEmpty();
       return false;
     }
     const ok = await engine.unlock();
     if (!ok) {
-      onBlockedRef.current?.();
+      optionsRef.current.onBlocked?.();
       return false;
     }
     const ctx = engine.getContext();
@@ -214,13 +223,13 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
   const resumeOrStart = useCallback(async (): Promise<boolean> => {
     if (modeRef.current === 'playing') return true;
     if (!hasNotes()) {
-      onEmptyRef.current();
+      optionsRef.current.onEmpty();
       stop();
       return false;
     }
     const ok = await engine.unlock();
     if (!ok) {
-      onBlockedRef.current?.();
+      optionsRef.current.onBlocked?.();
       return false;
     }
     const ctx = engine.getContext();
@@ -262,5 +271,14 @@ export function useSequencer({ getLayers, onBar, onEmpty, onBlocked }: Sequencer
     };
   }, [stopAnimation, stopTicker]);
 
-  return { isPlaying, playhead, startFromTop, resumeOrStart, toggle, pause, stop };
+  const nearestStep = useCallback((): number | null => {
+    const ctx = engine.getContext();
+    if (!ctx || modeRef.current !== 'playing') return null;
+    const stepDur = 60 / optionsRef.current.getLayers().live.bpm / 4;
+    // Judge the hit against what was in your ears, not what was being sent to the speakers.
+    const heard = ctx.currentTime - engine.getSyncDelay() - (ctx.outputLatency || ctx.baseLatency || 0);
+    return Math.max(0, Math.round(clockRef.current.step - (clockRef.current.time - heard) / stepDur));
+  }, [engine]);
+
+  return { isPlaying, ...heads, nearestStep, startFromTop, resumeOrStart, toggle, pause, stop };
 }

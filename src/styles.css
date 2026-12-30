@@ -5,17 +5,17 @@
 :root {
   color-scheme: dark;
   --bg: #08090a;
-  --plate: #131416;
+  --plate: #0d0e0f;
   --well: #0b0c0d;
-  --off: #1b1c1f;
-  --off-beat: #202226;
+  --off: #292b2f;
+  --off-beat: #474a51;
   --line: #2c2e32;
   --text: #ece9e1;
   --dim: #a3a19a;
   --bone: #e9e4d8;
   --ink: #101112;
   --warn: #f0604f;
-  --gap: 4px;
+  --gap: 6px;
   --radius: 2px;
   --raise: inset 0 1px 0 rgba(255, 255, 255, 0.13), inset 0 -2px 0 rgba(0, 0, 0, 0.38), 0 2px 5px rgba(0, 0, 0, 0.55);
   --plate-light: inset 0 1px 0 rgba(255, 255, 255, 0.075), inset 1px 0 0 rgba(255, 255, 255, 0.025);
@@ -330,8 +330,8 @@ kbd {
 .board,
 .mod {
   border-radius: var(--radius);
-  background: linear-gradient(#17181b, var(--plate) 60px);
-  box-shadow: var(--plate-light);
+  background: var(--plate);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .topBar {
@@ -682,43 +682,46 @@ kbd {
   min-width: 0;
   min-height: 0;
   border-radius: 1px;
-  background: var(--off);
-  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.035);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--off);
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
+/* Outline means placed. Fill means you are hearing it now. */
 .beatGroup .tile:first-child {
-  background: var(--off-beat);
+  box-shadow: inset 0 0 0 1px var(--off-beat);
 }
 
 @media (hover: hover) {
   .tile:hover {
-    background: #2d3035;
+    background: #1e2023;
   }
 }
 
 .tile.is-now {
-  background: #3a3d43;
+  background: #24262a;
 }
 
 .tile.is-on,
 .beatGroup .tile.is-on {
-  color: var(--ink);
-  background: linear-gradient(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.07)), var(--row-color);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -2px 0 rgba(0, 0, 0, 0.22), 0 2px 5px rgba(0, 0, 0, 0.6);
+  color: var(--row-color);
+  background: color-mix(in srgb, var(--row-color) 9%, transparent);
+  box-shadow: inset 0 0 0 3px var(--row-color), inset 0 1px 0 3px rgba(255, 255, 255, 0.22),
+    0 0 12px color-mix(in srgb, var(--row-color) 16%, transparent);
 }
 
 .tile.is-on.is-now {
-  background: linear-gradient(#fff, color-mix(in srgb, var(--row-color) 30%, #fff));
+  color: var(--ink);
+  background: linear-gradient(color-mix(in srgb, var(--row-color) 55%, #fff), var(--row-color));
 }
 
-.tile.is-on.is-soft-muted {
-  color: var(--row-color);
-  background: var(--well);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--row-color) 55%, transparent);
+.tile.is-on.is-soft-muted,
+.beatGroup .tile.is-on.is-soft-muted {
+  background: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--row-color) 60%, transparent);
 }
 
 .tile.is-selected {
@@ -892,8 +895,8 @@ kbd {
   background: var(--bone);
 }
 
-.tBeatGroup .tStepRow:first-child .tile:not(.is-on, .is-now) {
-  background: var(--off-beat);
+.tBeatGroup .tStepRow:first-child .tile:not(.is-on) {
+  box-shadow: inset 0 0 0 1px var(--off-beat);
 }
 
 .board-t .tileNote {
@@ -903,10 +906,164 @@ kbd {
 
 /* --------------------------------- deck ---------------------------------- */
 
-.modGrid {
-  display: grid;
-  grid-template-columns: 1.1fr 1.5fr 0.75fr 1.15fr;
+.deck {
+  min-width: 0;
+}
+
+.deckTabs {
+  display: flex;
+  gap: 2px;
+}
+
+.deckTabs button {
+  position: relative;
+  height: 40px;
+  padding: 0 18px;
+  color: var(--dim);
+  font-weight: 600;
+}
+
+.deckTabs button[aria-current] {
+  color: var(--text);
+  box-shadow: inset 0 2px 0 var(--bone);
+}
+
+.deckStrip {
+  display: flex;
   gap: var(--gap);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.deckStrip::-webkit-scrollbar {
+  display: none;
+}
+
+.page {
+  display: grid;
+  flex: 0 0 100%;
+  gap: var(--gap);
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+.page-sound {
+  grid-template-columns: 1.1fr 1.5fr 0.75fr 1.15fr;
+}
+
+.page-perform {
+  grid-template-columns: 1.5fr 1.2fr 0.8fr;
+}
+
+.modActions {
+  display: flex;
+  gap: 4px;
+}
+
+.miniKey {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  background: linear-gradient(#2b2d31, #1f2023);
+  box-shadow: var(--raise);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.miniKey:disabled {
+  opacity: 0.4;
+}
+
+.miniKey[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--bone);
+  box-shadow: none;
+}
+
+.recordKey i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.recordKey[aria-pressed='true'] i {
+  border-radius: 0;
+  background: var(--ink);
+}
+
+.holdRow,
+.pads {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+}
+
+.holdRow {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+
+.holdKey,
+.pad {
+  min-height: 72px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.holdKey {
+  box-shadow: inset 0 0 0 2px #6b6e75;
+  font-weight: 600;
+}
+
+.holdKey[aria-pressed='true'] {
+  color: var(--ink);
+  background: linear-gradient(#f5f1e7, #dbd5c7);
+  box-shadow: inset 0 1px 0 #fff, 0 0 18px rgba(233, 228, 216, 0.22);
+}
+
+.holdKey:disabled {
+  color: var(--dim);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.pads {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+}
+
+.pad {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 11px;
+  color: var(--text);
+  text-align: left;
+  background: color-mix(in srgb, var(--row-color) 6%, transparent);
+  box-shadow: inset 0 0 0 3px var(--row-color);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.pad small {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.pad.is-now,
+.pad:active {
+  color: var(--ink);
+  background: linear-gradient(color-mix(in srgb, var(--row-color) 55%, #fff), var(--row-color));
+}
+
+.pad.is-now small,
+.pad:active small {
+  color: inherit;
 }
 
 .mod {
@@ -1549,7 +1706,7 @@ kbd {
     display: none;
   }
 
-  .modGrid {
+  .page-sound {
     grid-template-columns: 1.1fr 1.45fr 0.8fr 1.1fr;
   }
 
@@ -1658,8 +1815,19 @@ kbd {
     grid-row: 1;
   }
 
-  .modGrid {
-    grid-template-columns: 1fr 1.35fr;
+  /* Each panel becomes its own swipe stop, with the next one peeking in. */
+  .page {
+    display: contents;
+  }
+
+  .mod {
+    flex: 0 0 min(88%, 400px);
+    scroll-snap-align: start;
+  }
+
+  .page-perform .mod:not(.mod-filter),
+  .page-pads .mod {
+    flex-basis: min(94%, 600px);
   }
 }
 
@@ -1703,18 +1871,35 @@ kbd {
     padding: 0 10px 10px;
   }
 
-  .modGrid {
-    grid-template-columns: 1fr 1fr;
+  .pads {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
   }
 
-  .mod-tempo,
-  .mod-tune,
-  .mod-key {
-    grid-column: 1 / -1;
+  .pad {
+    min-height: 62px;
+    padding: 8px;
+    font-size: 12px;
   }
 
-  .mod-level {
-    grid-column: 1 / -1;
+  .pad small {
+    display: none;
+  }
+
+  .holdRow {
+    gap: 6px;
+  }
+
+  .holdKey {
+    min-height: 100px;
+    padding: 0 6px;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+
+  .deckTabs button {
+    flex: 1;
+    height: 44px;
   }
 
   .howGrid {

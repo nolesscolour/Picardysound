@@ -31,7 +31,7 @@ function polar(angleDeg: number, radius: number): { x: number; y: number } {
   return { x: 50 + Math.sin(rad) * radius, y: 50 - Math.cos(rad) * radius };
 }
 
-function Knob({
+export function Knob({
   label,
   value,
   min,
@@ -150,8 +150,7 @@ export function ControlDeck(props: ControlDeckProps) {
   const volumePercent = Math.round(volume * 100);
 
   return (
-    <section className="controlDeck" aria-label="Sound controls">
-      <div className="modGrid">
+    <div className="page page-sound">
         <section className="mod mod-tempo" aria-label="Tempo">
           <div className="modHead">
             <span className="modLabel">Tempo</span>
@@ -350,7 +349,6 @@ export function ControlDeck(props: ControlDeckProps) {
             </label>
           </div>
         </section>
-      </div>
-    </section>
+    </div>
   );
 }

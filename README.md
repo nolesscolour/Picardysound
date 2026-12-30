@@ -16,6 +16,8 @@ npm test          # unit tests (Vitest)
 
 - **Paint** — click, tap, or drag across the 16×10 tile board. Each row is one voice, each column is a 16th-note step grouped into four beats. Empty tiles are silent; lit tiles play.
 - **Swipe to tune** — drag a lit tile up or down to change its note, one note per notch. On layouts that scroll, hold the tile first. `Alt` + `↑`/`↓` does the same from the keyboard. With cue on, only you hear it until you drop.
+- **Perform** — hold a loop key (1 bar down to 1/4 beat) to repeat that zone; let go and playback lands on the beat it would have reached. Hold Echo, Space, No bass or Grit, and turn the Filter from dark to bright. **Keep on** makes the keys stay down. None of this is saved into the loop, and with cue on it only affects the room.
+- **Pads** — one pad per row, also on keys `1`–`0`. **Record** writes hits to the nearest step with a click to follow, and one undo removes the take.
 - **Swap voices** — press the rounded voice button at the start of any row (or the `ROW` header in transposed view) to open the voice picker. Pick another instrument and the picker stays open so you can audition a few; the row's tiles stay put and recolour to match the new voice. The library has 18 voices in three groups:
   - **House kit** — House Kick, Hand Clap, Closed Hat, Open Hat, Acid Bass, House Organ, Rave Stab
   - **Keys & synth** — Soft Kalimba, Soft Bells, Felt Piano, Muted Guitar, Soft Pad, Breath Pad, Ambient Drone, Lo-fi Bass
@@ -54,7 +56,8 @@ Inside the open voice picker, `↑`/`↓`/`Home`/`End` move between voices and `
 
 - **Header** — transport, Shuffle, the loop screen, loop length, Cue, guide and tools. The screen shows the whole loop; press a bar to edit it. With cue on it shows two lines: Room and You.
 - **Board** — 16 steps × 10 sounds. On portrait screens up to 860px it turns: sounds across, time down.
-- **Deck** — Tempo, Tune, Level and Harmony.
+- **Deck** — three tabs, Sound, Perform and Pads, on one strip you can swipe sideways. On narrow screens each panel is its own stop.
+- **Outline and fill** — an outlined tile is placed; a filled one is sounding.
 - **Colour** — amber is drums, red is bass, violet is keys, teal is texture. Everything else is neutral.
 
 ## Design & tech

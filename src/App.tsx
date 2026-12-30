@@ -3,6 +3,9 @@ import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent }
 import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Square } from 'lucide-react';
 import { Board, TransposedBoard, type Cell } from './components/Board';
 import { ControlDeck, type PitchScope } from './components/Controls';
+import { Deck } from './components/Deck';
+import { PadsPage } from './components/PadsPage';
+import { PerformPage } from './components/PerformPage';
 import { CuePanel } from './components/CuePanel';
 import { CueStrip } from './components/CueStrip';
 import { InfoModal } from './components/InfoModal';
@@ -17,6 +20,7 @@ import { generateShuffleSteps, pickShuffleBpm } from './data/shuffle';
 import { useCue } from './hooks/useCue';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePatternHistory } from './hooks/usePatternHistory';
+import { usePerform } from './hooks/usePerform';
 import { useSequencer } from './hooks/useSequencer';
 import { SWIPE_START, swipeNotches } from './lib/swipe';
 import { layersHaveSound, nextOffset, resolveNote, type PlayedNote } from './lib/layers';
@@ -304,24 +308,82 @@ export default function App() {
     () => notify('Audio is blocked by the browser. Tap the page once, then try again.'),
     [notify],
   );
+  const recordingRef = useRef(false);
+  const [recording, setRecording] = useState(false);
+  const rollSourceRef = useRef<() => ReturnType<typeof usePerform>['rollRef']['current']>(() => null);
   const sequencer = useSequencer({
     getLayers: cue.getLayers,
     onBar: cue.onBar,
+    getRoll: () => rollSourceRef.current(),
+    canRunEmpty: () => recordingRef.current,
+    onSchedule: (step, time, stepDur) => {
+      if (recordingRef.current && step % 4 === 0) {
+        engine.trigger('rim', step % 16 === 0 ? 7 : 0, time, stepDur, 0.6, previewBusRef.current);
+      }
+    },
     onEmpty: notifyEmpty,
     onBlocked: notifyBlocked,
   });
-  const { isPlaying, playhead, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
+  const { isPlaying, playhead, livePlayhead, nearestStep, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
+
+  const perform = usePerform(isPlaying, (cue.live ?? pattern).bpm);
+  rollSourceRef.current = () => perform.rollRef.current;
+
+  const stopRecording = useCallback(() => {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    setRecording(false);
+    endGesture();
+  }, [endGesture]);
+
+  const handleRecord = async () => {
+    if (recordingRef.current) {
+      stopRecording();
+      return;
+    }
+    recordingRef.current = true;
+    if (await sequencer.resumeOrStart()) {
+      setRecording(true);
+      // One undo removes the whole take.
+      beginGesture();
+    } else {
+      recordingRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (recording && !isPlaying) stopRecording();
+  }, [isPlaying, recording, stopRecording]);
+
+  const hitPad = useCallback(
+    (row: number) => {
+      const current = patternRef.current;
+      const kind = current.rowInstruments[row];
+      const note = resolveNote(current, row, null);
+      void engine.unlock().then((ok) => {
+        if (ok) playNow(kind, note, 1);
+      });
+      const step = recordingRef.current ? nearestStep() : null;
+      if (step !== null) {
+        applyPattern((latest) => withTile(latest, row, step % stepsIn(latest), true), { coalesce: 'record' });
+      }
+    },
+    [applyPattern, engine, nearestStep, playNow],
+  );
 
   // If every sounding tile disappears or gets muted while playing, pause cleanly.
   useEffect(() => {
     if (!isPlaying) return;
-    if (!layersHaveSound(cue.getLayers())) {
+    // The ref is already set when playback starts for a take; the state is not.
+    if (!recordingRef.current && !layersHaveSound(cue.getLayers())) {
       pauseSequencer();
       notify('Loop paused — no unmuted notes left.');
     }
-  }, [cue.getLayers, cue.live, cue.solo, isPlaying, notify, pattern.rowMuted, pattern.tiles, pauseSequencer, selection.row]);
+  }, [cue.getLayers, cue.live, cue.solo, isPlaying, notify, pattern.rowMuted, pattern.tiles, pauseSequencer, recording, selection.row]);
 
-  const loopPlayhead = playhead < 0 ? -1 : playhead % loopSteps;
+  // With cue on the board follows your draft; otherwise it follows the room, looped zones included.
+  const boardHead = cueOn ? playhead : livePlayhead;
+  const loopPlayhead = boardHead < 0 ? -1 : boardHead % loopSteps;
 
   /* ----------------------------- derived pitch context ----------------------------- */
 
@@ -838,6 +900,11 @@ export default function App() {
         setMuted((current) => !current);
         return;
       }
+      const pad = /^[0-9]$/.test(event.key) && !mod && !event.altKey ? (Number(event.key) + 9) % 10 : -1;
+      if (pad >= 0) {
+        if (!event.repeat) hitPad(pad);
+        return;
+      }
       if (event.key.toLowerCase() === 'd' && cueOn && !mod && !event.altKey && !event.repeat) {
         if (cue.isDirty || cue.armed) cue.drop(isPlaying);
         return;
@@ -853,7 +920,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cue, cueOn, cueOpen, endGesture, infoOpen, isPlaying, pickerRow, redo, toggleFullscreen, togglePlayback, toolsOpen, undo]);
+  }, [cue, cueOn, cueOpen, endGesture, hitPad, infoOpen, isPlaying, pickerRow, redo, toggleFullscreen, togglePlayback, toolsOpen, undo]);
 
   useEffect(() => {
     return () => {
@@ -919,7 +986,8 @@ export default function App() {
             <LoopScreen
               pattern={pattern}
               live={cue.live}
-              playhead={playhead}
+              playhead={boardHead}
+              livePlayhead={livePlayhead}
               currentBar={currentBar}
               muted={muted}
               onSelectBar={handleSelectBar}
@@ -993,6 +1061,7 @@ export default function App() {
             {isTransposed ? <TransposedBoard {...boardProps} /> : <Board {...boardProps} />}
           </main>
 
+          <Deck>
           <ControlDeck
             pattern={pattern}
             inst={selectedInst}
@@ -1015,6 +1084,15 @@ export default function App() {
             onVolumeChange={handleVolumeChange}
             onMuteToggle={handleMuteToggle}
           />
+            <PerformPage perform={perform} isPlaying={isPlaying} />
+            <PadsPage
+              pattern={pattern}
+              playhead={loopPlayhead}
+              recording={recording}
+              onHit={hitPad}
+              onRecord={() => void handleRecord()}
+            />
+          </Deck>
       </div>
 
       {swipe && (

@@ -38,13 +38,14 @@ interface LoopScreenProps {
   live: PatternSnapshot | null;
   /** Steps since the loop started, or -1. */
   playhead: number;
+  livePlayhead: number;
   currentBar: number;
   muted: boolean;
   onSelectBar: (bar: number) => void;
 }
 
 /** The whole loop at a glance. Each bar is a button; with cue on, the room gets its own line. */
-export function LoopScreen({ pattern, live, playhead, currentBar, muted, onSelectBar }: LoopScreenProps) {
+export function LoopScreen({ pattern, live, playhead, livePlayhead, currentBar, muted, onSelectBar }: LoopScreenProps) {
   const steps = stepsIn(pattern);
   const bars = barsIn(pattern);
   const local = playhead < 0 ? 0 : playhead % steps;
@@ -57,7 +58,7 @@ export function LoopScreen({ pattern, live, playhead, currentBar, muted, onSelec
             <span className="laneName">Room</span>
             <div className="laneBody">
               <LoopMap pattern={live} />
-              <Playhead steps={stepsIn(live)} playhead={playhead} />
+              <Playhead steps={stepsIn(live)} playhead={livePlayhead} />
             </div>
           </div>
         )}

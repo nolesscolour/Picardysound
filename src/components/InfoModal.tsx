@@ -19,6 +19,14 @@ const MOVES = [
     body: 'Press a name at the start of a row to pick another sound. Colour shows the kind: drums, bass, keys or texture. M mutes the row and keeps its tiles.',
   },
   {
+    title: 'Play it by hand',
+    body: 'Open Pads and tap along, or use keys 1 to 0. Press Record and your taps land on the board, snapped to the nearest step.',
+  },
+  {
+    title: 'Perform it',
+    body: 'In Perform, hold a loop key to repeat a moment. Let go and the beat carries on where it would have been. Hold Echo, Space, No bass or Grit on top.',
+  },
+  {
     title: 'Cue, then drop',
     body: 'Connect headphones with Cue to hear your edits before the room does. The screen shows both loops. Press Drop to swap yours in on the next bar.',
   },
@@ -28,6 +36,7 @@ const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['Space'], label: 'Play / pause' },
   { keys: ['←', '→', '↑', '↓'], label: 'Move through tiles' },
   { keys: ['Enter'], label: 'Toggle focused tile' },
+  { keys: ['1', '0'], label: 'Play pads' },
   { keys: ['Alt', '↑ ↓'], label: 'Tune focused tile' },
   { keys: ['Shift', 'Click'], label: 'Select a tile without toggling' },
   { keys: ['⌘/Ctrl', 'Z'], label: 'Undo' },

@@ -1,5 +1,6 @@
 import { INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, type Instrument, type InstrumentKind } from '../data/instruments';
 import { SYSTEM_OUTPUT, listOutputs } from './outputs';
+import { RoomFx, type HoldFx } from './roomFx';
 import { clamp } from './theory';
 
 export interface AudioStatus {
@@ -113,6 +114,8 @@ export class AudioEngine {
   private live: Mix | null = null;
   private cue: Mix | null = null;
   private impulse!: AudioBuffer;
+  private fx: RoomFx | null = null;
+  private fxTempo = 106;
   private routing: CueRouting | null = null;
   private sinks: Sink[] = [];
   private routeNodes: AudioNode[] = [];
@@ -180,7 +183,7 @@ export class AudioEngine {
     this.cue?.delay.delayTime.setTargetAtTime(Math.max(0, -seconds), now, 0.03);
   }
 
-  private createMix(ctx: AudioContext): Mix {
+  private createMix(ctx: AudioContext, fx: RoomFx | null = null): Mix {
     const input = ctx.createGain();
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -12;
@@ -198,8 +201,10 @@ export class AudioEngine {
     const reverbReturn = ctx.createGain();
     reverbReturn.gain.value = 0.85;
 
-    input.connect(limiter);
-    reverbIn.connect(reverbReturn).connect(limiter);
+    const bus = fx?.input ?? limiter;
+    input.connect(bus);
+    reverbIn.connect(reverbReturn).connect(bus);
+    fx?.output.connect(limiter);
     limiter.connect(gain).connect(delay);
 
     const tracks = new Map(
@@ -227,7 +232,10 @@ export class AudioEngine {
     this.ctx = ctx;
 
     this.impulse = makeImpulse(ctx, 2.7, 2.8);
-    this.live = this.createMix(ctx);
+    // Effects sit on the room only, so the headphones stay clean while you perform.
+    this.fx = new RoomFx(ctx, this.impulse);
+    this.fx.setTempo(this.fxTempo);
+    this.live = this.createMix(ctx, this.fx);
 
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 256;
@@ -272,6 +280,21 @@ export class AudioEngine {
       this.emit();
     }
     return running;
+  }
+
+  setHoldFx(name: HoldFx, on: boolean): void {
+    if (on) void this.unlock();
+    this.fx?.setHold(name, on);
+  }
+
+  setFilter(amount: number): void {
+    if (amount !== 0) void this.unlock();
+    this.fx?.setFilter(amount);
+  }
+
+  setFxTempo(bpm: number): void {
+    this.fxTempo = bpm;
+    this.fx?.setTempo(bpm);
   }
 
   setVolume(value: number): void {

@@ -52,6 +52,14 @@ No linter is configured. `npm run build` is the type-check gate.
 - `audio/outputs.ts` handles permission: `selectAudioOutput` in Firefox, a brief mic grant elsewhere (released immediately).
 - `lib/layers.ts` decides what each bus plays; `lib/stepClock.ts` advances time and flags steps missed during a stall so they are skipped, not burst. Both are pure and tested in `lib/cue.test.ts`.
 
+## Perform and pads
+
+- `components/Deck.tsx` is a scroll-snap strip with three `.page` children (`ControlDeck`, `PerformPage`, `PadsPage`). At ≤960px `.page` becomes `display: contents`, so each `.mod` is a snap stop. Add a panel by adding a `.mod` to a page.
+- `lib/roll.ts`: looping a zone only remaps which step the room plays. The clock never stops, which is what makes release land on the right beat. `useSequencer` exposes `playhead` (true) and `livePlayhead` (remapped).
+- `audio/roomFx.ts` sits on the `live` mix before the limiter. The cue mix has none, so headphones stay clean.
+- Recording uses `nearestStep()`, corrected for output latency. Playback effects that react to `isPlaying` must check `recordingRef`, because it is set before the `recording` state.
+- Outline = placed, fill = sounding. Keep that for any new tile or pad state.
+
 ## Audio arming rules
 
 - Browsers require a gesture. `engine.unlock()` runs on the first pointer or key gesture anywhere.

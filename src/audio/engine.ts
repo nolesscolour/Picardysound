@@ -323,7 +323,8 @@ export class AudioEngine {
     }
     if (ctx.state !== 'running') {
       try {
-        await ctx.resume();
+        // Safari can leave this promise hanging for good, so nothing may wait on it forever.
+        await Promise.race([ctx.resume(), new Promise((resolve) => window.setTimeout(resolve, 1000))]);
       } catch {
         // Browser refused to resume; the UI keeps the "enable sound" prompt visible.
       }

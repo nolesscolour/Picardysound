@@ -24,7 +24,17 @@ export function describeMicError(error: unknown): string {
   if (name === 'NotFoundError') return 'No microphone found. Plug one in and try again.';
   if (name === 'NotReadableError') return 'Another app is using the microphone. Close it and try again.';
   if (error instanceof Error && error.message === 'silence') return 'I couldn’t hear anything. Move closer to the microphone and try again.';
-  return 'That recording didn’t come through. Try again.';
+  // The name is there so a report from someone's device says what went wrong.
+  const cause = name && name !== 'Error' ? name : error instanceof Error ? error.message : '';
+  return `That recording didn’t come through. Try again.${cause ? ` (${cause})` : ''}`;
+}
+
+/** Phones can cut a recording off without ever saying so. */
+function within<T>(work: Promise<T>, ms: number, step: string): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`${step} timed out`)), ms)),
+  ]);
 }
 
 /** Start listening. Call straight from a press, because browsers only ask for the microphone then. */
@@ -103,11 +113,14 @@ export async function startTake(engine: AudioEngine): Promise<Take> {
     },
     stop: async () => {
       if (recorder.state !== 'inactive') recorder.stop();
-      await ended;
-      close();
-      restore();
+      try {
+        await within(ended, 3000, 'saving');
+      } finally {
+        close();
+        restore();
+      }
       const file = await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer();
-      const sound = await ctx.decodeAudioData(file);
+      const sound = await within(ctx.decodeAudioData(file), 6000, 'reading');
       const mono = new Float32Array(sound.length);
       for (let channel = 0; channel < sound.numberOfChannels; channel++) {
         const part = sound.getChannelData(channel);

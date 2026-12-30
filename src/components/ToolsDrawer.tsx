@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { MidiApi } from '../hooks/useMidi';
-import { CircleHelp, Ear, EarOff, Eraser, Headphones, KeyboardMusic, Maximize, Minimize, Redo2, Share2, Undo2, X } from 'lucide-react';
+import { CircleHelp, Ear, EarOff, Eraser, Headphones, KeyboardMusic, Maximize, Minimize, Redo2, RefreshCw, Share2, Undo2, X } from 'lucide-react';
 
 const MIDI_TEXT: Record<MidiApi['state'], string> = {
   unsupported: 'Safari can’t use one. Chrome, Edge and Firefox on a computer can',
@@ -26,6 +26,8 @@ interface ToolsDrawerProps {
   onOpenGuide: () => void;
   /** The page being edited decides what Clear clears. */
   clearing: 'tiles' | 'layers';
+  /** A newer version has downloaded and is waiting for a reload. */
+  updateReady: boolean;
   isFullscreen: boolean;
   onFullscreen: () => void;
   onClose: () => void;
@@ -33,6 +35,7 @@ interface ToolsDrawerProps {
 
 export function ToolsDrawer({
   midi,
+  updateReady,
   canUndo,
   canRedo,
   hoverSound,
@@ -128,6 +131,18 @@ export function ToolsDrawer({
           </button>
         </div>
 
+        {updateReady && (
+          <button type="button" className="toolLine" onClick={() => window.location.reload()}>
+            <span className="toolLineIcon" aria-hidden="true">
+              <RefreshCw size={17} />
+            </span>
+            <span className="toolText">
+              <strong>Load the new version</strong>
+              <small>Your loop and recordings stay as they are</small>
+            </span>
+          </button>
+        )}
+
         <button type="button" className="toolLine" onClick={onShare}>
           <span className="toolLineIcon" aria-hidden="true">
             <Share2 size={17} />
@@ -216,7 +231,7 @@ export function ToolsDrawer({
           </p>
         </div>
 
-        <p className="drawerFoot">Your loop and pads save on this device by themselves.</p>
+        <p className="drawerFoot">Your loop and pads save on this device by themselves. Version {__BUILD__}.</p>
       </aside>
     </div>
   );

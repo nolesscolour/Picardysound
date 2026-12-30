@@ -79,6 +79,11 @@ No linter is configured. `npm run build` is the type-check gate.
 - `components/SoundRecorder.tsx` is a native `<dialog>`. `components/NoteKeys.tsx` and `hooks/useMidi.ts` share `pressKey`/`releaseKey` in `App.tsx`. `recordHeld` writes chords across layers of the same sound.
 - Web MIDI doesn't exist in Safari on any device.
 
+## New versions
+
+- The service worker shows a returning visitor the cached build first. `lib/update.ts` reloads into the new one if nothing has been touched, and otherwise offers it in Tools. Tools also shows the build's commit, so ask for that before debugging a report.
+- `engine.unlock()` gives up waiting after a second. Safari can leave `resume()` pending forever, so never await it bare.
+
 ## Touch
 
 - `lib/touch.ts` blocks pinch zoom and gives every finger working buttons. Browsers only click for the first finger, and drop some taps that follow a drag. Surfaces that handle their own pointers go in `PLAYED`.

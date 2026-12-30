@@ -57,6 +57,7 @@ import {
   type AppState,
   type PatternSnapshot,
 } from './lib/state';
+import { UPDATE_READY } from './lib/update';
 
 type Page = 'beat' | 'layers' | 'pads';
 type PanelTab = 'sound' | 'fx';
@@ -203,6 +204,16 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
+
+  const [updateReady, setUpdateReady] = useState(false);
+  useEffect(() => {
+    const offer = () => {
+      setUpdateReady(true);
+      notify('A new version is ready. Load it from the menu.');
+    };
+    window.addEventListener(UPDATE_READY, offer);
+    return () => window.removeEventListener(UPDATE_READY, offer);
+  }, [notify]);
 
   const cue = useCue({
     draftRef: patternRef,
@@ -1444,6 +1455,7 @@ export default function App() {
       {toolsOpen && (
         <ToolsDrawer
           midi={midi}
+          updateReady={updateReady}
           canUndo={canUndo}
           canRedo={canRedo}
           hoverSound={hoverSound}

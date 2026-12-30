@@ -4,8 +4,10 @@ import '@fontsource-variable/archivo/wdth.css';
 import './styles.css';
 import App from './App';
 import { installTouchRules } from './lib/touch';
+import { installUpdates } from './lib/update';
 
 installTouchRules();
+installUpdates();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

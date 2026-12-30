@@ -6,7 +6,8 @@ import { coerceAppState, type PatternSnapshot } from './state';
 
 /** First bytes of every file. The last one is the format version. */
 const MARK = [0x50, 0x49, 0x43, 0x41, 0x52, 0x44, 0x59];
-export const FILE_VERSION = 1;
+/** 2 added volumes and notes off the grid. Files from version 1 still open. */
+export const FILE_VERSION = 2;
 export const FILE_EXTENSION = '.picardy';
 /** Eight full recordings come to about 6 MB. Anything much bigger was never ours, so it isn't even read. */
 export const MAX_FILE_BYTES = 24 * 1024 * 1024;

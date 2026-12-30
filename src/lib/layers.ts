@@ -1,6 +1,7 @@
 import { snapToScale, voiceStabChord } from '../audio/harmony';
 import { getInstrument, type InstrumentKind } from '../data/instruments';
-import { noteAt } from './lanes';
+import { noteAt, type HeldNote } from './lanes';
+import { LEVEL_REST, gainOf, levelOf } from './level';
 import { stepsIn, type PatternSnapshot } from './state';
 
 /** `live` is what the room hears. `cue` is the draft in the headphones, or null when cue is off. */
@@ -16,6 +17,8 @@ export interface PlaybackLayers {
 export interface PlayedNote {
   offset: number;
   chord?: number[];
+  /** Loudness multiplier from the volumes that apply. Missing means 1. */
+  gain?: number;
 }
 
 export type Feel = Pick<PatternSnapshot, 'key' | 'scale' | 'chord'>;
@@ -38,29 +41,42 @@ export function resolveKind(feel: Feel, kind: InstrumentKind, offset: number, is
 export function resolveNote(pattern: PatternSnapshot, row: number, step: number | null): PlayedNote {
   const offset = pattern.rowPitch[row] + (step === null ? 0 : (pattern.cellPitch[row][step] ?? 0));
   const isLast = step !== null && pattern.tiles[row][step] && pattern.tiles[row].lastIndexOf(true) === step;
-  return resolveKind(pattern, pattern.rowInstruments[row], offset, isLast);
+  const cell = step === null ? LEVEL_REST : (pattern.cellLevel[row][step] ?? LEVEL_REST);
+  return { ...resolveKind(pattern, pattern.rowInstruments[row], offset, isLast), gain: gainOf(pattern.rowLevel[row], cell) };
 }
 
 export interface SoundingLane extends PlayedNote {
   kind: InstrumentKind;
-  /** True on the step the note begins, unless it fills the loop and simply never stops. */
+  /** True where the note begins, unless it fills the loop and simply never stops. */
   attack: boolean;
 }
 
-/** What a layer is holding at a step, or null. */
-export function laneNote(pattern: PatternSnapshot, index: number, step: number, ignoreMute = false): SoundingLane | null {
+/** From `at` (0 to 1 through the step) a layer holds `note`, or nothing. */
+export interface LaneChange {
+  at: number;
+  note: SoundingLane | null;
+}
+
+/** What a layer does during one step: what it holds as the step begins, then every start and stop inside it. */
+export function laneChanges(pattern: PatternSnapshot, index: number, step: number, ignoreMute = false): LaneChange[] {
   const lane = pattern.lanes[index];
-  if (!lane) return null;
-  if (lane.muted && !ignoreMute) return null;
+  if (!lane || (lane.muted && !ignoreMute)) return [{ at: 0, note: null }];
   const loop = stepsIn(pattern);
   const local = step % loop;
-  const note = noteAt(lane, local);
-  if (!note) return null;
-  return {
+  const sound = (note: HeldNote, attack: boolean): SoundingLane => ({
     ...resolveKind(pattern, lane.kind, lane.pitch + note.offset),
+    gain: gainOf(levelOf(lane), levelOf(note)),
     kind: lane.kind,
-    attack: note.start === local && note.length < loop,
-  };
+    attack: attack && note.length < loop,
+  });
+  const first = noteAt(lane, local);
+  const changes: LaneChange[] = [{ at: 0, note: first && sound(first, first.start === local) }];
+  for (const note of lane.notes) {
+    const end = note.start + note.length;
+    if (note.start > local && note.start < local + 1) changes.push({ at: note.start - local, note: sound(note, true) });
+    if (end > local && end < local + 1) changes.push({ at: end - local, note: null });
+  }
+  return changes;
 }
 
 /** Note to play for a cell, or null when silent. `step` may run past the end; it wraps. */
@@ -79,11 +95,10 @@ export function cueCellNote(layers: PlaybackLayers, row: number, step: number): 
   return cellNote(layers.cue, row, step, layers.soloRow === row);
 }
 
-export function cueLaneNote(layers: PlaybackLayers, lane: number, step: number): SoundingLane | null {
-  if (!layers.cue || layers.soloRow !== null) return null;
+export function cueLaneChanges(layers: PlaybackLayers, lane: number, step: number): LaneChange[] {
   const solo = typeof layers.soloLane === 'number';
-  if (solo && layers.soloLane !== lane) return null;
-  return laneNote(layers.cue, lane, step, solo);
+  if (!layers.cue || layers.soloRow !== null || (solo && layers.soloLane !== lane)) return [{ at: 0, note: null }];
+  return laneChanges(layers.cue, lane, step, solo);
 }
 
 /** Seconds to push back every second 16th. 50 is straight, 66 is close to triplets. */

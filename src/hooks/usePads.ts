@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PITCH_RANGE } from '../data/instruments';
+import { withLevel } from '../lib/level';
 import { PADS, loadPads, nextPadOffset, savePads, spreadPads, type Pad } from '../lib/pads';
 import type { PatternSnapshot } from '../lib/state';
 import { useEvent } from './useEvent';
@@ -70,6 +71,13 @@ export function usePads({ getPattern, isPlaying, play, record }: PadsOptions) {
     play(padsRef.current[index]);
   });
 
+  const setLevel = useEvent((index: number, level: number) => {
+    const next = withLevel(padsRef.current[index], level);
+    if (next === padsRef.current[index]) return;
+    padsRef.current = padsRef.current.map((pad, i) => (i === index ? next : pad));
+    setPads(padsRef.current);
+  });
+
   /** Move a pad to its next note. Returns false at the end of the range. */
   const nudge = useEvent((index: number, direction: 1 | -1): boolean => {
     const next = nextPadOffset(getPattern(), padsRef.current[index], direction);
@@ -91,7 +99,7 @@ export function usePads({ getPattern, isPlaying, play, record }: PadsOptions) {
     padsRef.current = bank;
     setPads(bank);
   });
-  const spread = useEvent(() => loadBank(spreadPads(padsRef.current[selected].kind, getPattern())));
+  const spread = useEvent(() => loadBank(spreadPads(padsRef.current[selected].kind, getPattern(), padsRef.current[selected].level)));
   const putBack = useEvent(() => {
     if (previous) loadBank(previous);
   });
@@ -122,6 +130,7 @@ export function usePads({ getPattern, isPlaying, play, record }: PadsOptions) {
       onStep,
       setPad,
       setTune,
+      setLevel,
       nudge,
       spread,
       loadBank,
@@ -129,7 +138,7 @@ export function usePads({ getPattern, isPlaying, play, record }: PadsOptions) {
       putBack,
       canPutBack: previous !== null,
     }),
-    [heldPads, loadBank, nudge, onStep, pads, press, previous, putBack, release, releaseAll, repeat, setAll, selected, setPad, setTune, spread, tuning],
+    [heldPads, loadBank, nudge, onStep, pads, press, previous, putBack, release, releaseAll, repeat, setAll, selected, setLevel, setPad, setTune, spread, tuning],
   );
 }
 

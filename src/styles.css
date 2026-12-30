@@ -815,6 +815,19 @@ kbd {
   box-shadow: inset 0 0 0 2px #1e1f21, inset 0 0 0 4px color-mix(in srgb, var(--row-color) 80%, #1b1c1e);
 }
 
+/* How loud it is: the light rises from the bottom, and halfway is normal. */
+.tile.has-level,
+.beatGroup:nth-child(odd) .tile.has-level {
+  background:
+    linear-gradient(to top, color-mix(in srgb, var(--row-color) 44%, #161718) calc(var(--level) * 100%), transparent 0),
+    color-mix(in srgb, var(--row-color) 9%, #161718);
+}
+
+.tile.has-level,
+.beatGroup:nth-child(odd) .tile.has-level {
+  color: #fff;
+}
+
 .tile.is-on[data-now],
 .beatGroup:nth-child(odd) .tile.is-on[data-now] {
   color: var(--ink);
@@ -1027,7 +1040,7 @@ kbd {
   display: grid;
   flex: 1 0 auto;
   align-content: start;
-  grid-template-rows: 16px repeat(var(--lanes), minmax(46px, 68px));
+  grid-template-rows: auto repeat(var(--lanes), minmax(46px, 68px));
   gap: 4px;
 }
 
@@ -1047,6 +1060,19 @@ kbd {
 
 .laneRow {
   scroll-margin-top: 84px;
+}
+
+.noteBar {
+  display: flex;
+  flex: 0 1 540px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zoomKeys {
+  display: flex;
+  gap: 2px;
 }
 
 .lanesEmpty {
@@ -1072,6 +1098,13 @@ kbd {
 
 .laneRow .rowName {
   flex: 1;
+}
+
+/* In volume mode a drag on a name is a fader, not a scroll. */
+.is-levels .rowPick,
+.is-levels .rowNote {
+  touch-action: none;
+  cursor: ns-resize;
 }
 
 .laneNote {
@@ -1159,15 +1192,40 @@ kbd {
 }
 
 .laneRuler > div {
-  display: grid;
-  grid-template-columns: repeat(var(--beats), minmax(0, 1fr));
+  position: relative;
+  height: 16px;
+  overflow: hidden;
   color: #6f6e69;
   font-size: 11px;
   line-height: 1;
 }
 
-.laneRuler span {
+.laneRuler > div > span {
+  position: absolute;
+  top: 0;
   white-space: nowrap;
+}
+
+/* Zoomed in, the ruler is a handle: drag it to slide along the loop. The bar shows which part you're looking at. */
+.laneRuler.is-zoomed > div {
+  height: 34px;
+  border-radius: 2px;
+  background: #131315;
+  cursor: grab;
+  touch-action: none;
+}
+
+.laneRuler.is-zoomed > div > span {
+  top: 9px;
+  padding-left: 5px;
+}
+
+.laneRuler i {
+  position: absolute;
+  bottom: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bone);
 }
 
 .laneRuler .is-downbeat {
@@ -1180,8 +1238,8 @@ kbd {
   overflow: hidden;
   border-radius: 2px;
   background:
-    linear-gradient(90deg, #000 1px, transparent 1px) 0 0 / calc(100% / var(--beats)) 100%,
-    linear-gradient(90deg, rgba(0, 0, 0, 0.5) 1px, transparent 1px) 0 0 / calc(100% / var(--grid)) 100%,
+    linear-gradient(90deg, #000 1px, transparent 1px) var(--shift) 0 / calc(var(--step) * 4) 100%,
+    linear-gradient(90deg, rgba(0, 0, 0, 0.5) 1px, transparent 1px) var(--shift) 0 / calc(var(--step) * var(--grid)) 100%,
     var(--off);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   cursor: crosshair;
@@ -1207,6 +1265,17 @@ kbd {
   text-align: left;
   cursor: grab;
   touch-action: none;
+}
+
+.held {
+  container-type: inline-size;
+}
+
+/* Too short for a name and a handle. Both ends still stretch. */
+@container (max-width: 40px) {
+  .held i {
+    display: none;
+  }
 }
 
 .held i {
@@ -1237,6 +1306,13 @@ kbd {
 
 .held.is-selected {
   box-shadow: inset 0 0 0 1.5px var(--row-color), inset 0 0 0 3px rgba(255, 255, 255, 0.85);
+}
+
+.held.has-level {
+  color: #fff;
+  background:
+    linear-gradient(to top, color-mix(in srgb, var(--row-color) 46%, #161718) calc(var(--level) * 100%), transparent 0),
+    color-mix(in srgb, var(--row-color) 12%, #161718);
 }
 
 .held[data-now] {
@@ -1316,6 +1392,12 @@ kbd {
 
 .pad.is-selected {
   background: color-mix(in srgb, var(--row-color) 14%, #1a1b1d);
+}
+
+.pad.has-level {
+  background:
+    linear-gradient(to top, color-mix(in srgb, var(--row-color) 26%, #1a1b1d) calc(var(--level) * 100%), transparent 0),
+    linear-gradient(#222326, #1a1b1d);
 }
 
 .pad.is-down {
@@ -1660,19 +1742,19 @@ kbd {
 }
 
 .tuneHead output {
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
 }
 
+.tuneHead .segment {
+  flex: none;
+}
+
 .tuneFoot {
   display: flex;
   gap: 6px;
-}
-
-.tuneFoot .segment {
-  flex: 1;
 }
 
 .holdGrid {
@@ -2785,8 +2867,24 @@ kbd {
     padding: 0 13px;
   }
 
-  /* A selected note needs the room for its own tools. */
-  .laneBar:has(.noteTools) .laneExtras .key:first-child,
+  /* Volume and note length get a line of their own. */
+  .laneBar {
+    flex-wrap: wrap;
+  }
+
+  /* Same height either way, or the lines would jump out from under the finger that draws the first note. */
+  .noteBar,
+  .laneBar .soundHint {
+    display: flex;
+    flex: 1 0 100%;
+    order: 1;
+    align-items: center;
+    height: var(--control);
+    font-size: 13px;
+    line-height: 1.3;
+    white-space: normal;
+  }
+
   .laneExtras .key span {
     display: none;
   }
@@ -2903,8 +3001,20 @@ kbd {
   }
 
   .laneBody {
-    grid-template-rows: 11px repeat(var(--lanes), minmax(38px, 60px));
+    grid-template-rows: auto repeat(var(--lanes), minmax(38px, 60px));
     gap: 2px;
+  }
+
+  .laneRuler > div {
+    height: 11px;
+  }
+
+  .laneRuler.is-zoomed > div {
+    height: 26px;
+  }
+
+  .laneRuler.is-zoomed > div > span {
+    top: 5px;
   }
 
   .laneBar {

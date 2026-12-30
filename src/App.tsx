@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, Square, Undo2 } from 'lucide-react';
+import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, SlidersVertical, Square, Undo2 } from 'lucide-react';
 import { Board, type BoardActions, type Cell } from './components/Board';
 import { CuePanel } from './components/CuePanel';
 import { CueStrip } from './components/CueStrip';
@@ -28,7 +28,8 @@ import { usePerform } from './hooks/usePerform';
 import { useSequencer } from './hooks/useSequencer';
 import { useTileGestures } from './hooks/useTileGestures';
 import { NOTE_KEYS, noteKeys, offsetForMidi, recordHeld } from './lib/keys';
-import { LANES, homePitch, newLane, shuffleLanes, suggestKind, tuneNote, type Lane } from './lib/lanes';
+import { LANES, homePitch, levelNote, newLane, shuffleLanes, suggestKind, tuneNote, type HeldNote, type Lane } from './lib/lanes';
+import { LEVEL_REST, gainOf, levelOf, withLevel } from './lib/level';
 import { layersHaveSound, nextOffset, resolveKind, resolveNote, type PlayedNote } from './lib/layers';
 import { PAD_KEYS, nextPadOffset, recordPad, rowForPad, type Pad } from './lib/pads';
 import {
@@ -59,6 +60,8 @@ import {
   shareTokenFromHash,
   stepsIn,
   withBars,
+  withCellLevel,
+  withRowLevel,
   type AppState,
   type PatternSnapshot,
 } from './lib/state';
@@ -89,6 +92,15 @@ const PAGES: { id: Page; label: string }[] = [
 ];
 
 const PANEL_KEY = 'picardy-panel-v2';
+const SNAP_KEY = 'picardy-snap';
+
+function readSnap(): boolean {
+  try {
+    return window.localStorage.getItem(SNAP_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
 
 /** Open on a roomy desk until you say otherwise. Closed on tablets, and always on phones, so the tiles get the space. */
 function readPanel(isSmall: boolean): PanelTab | null {
@@ -199,6 +211,17 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pitchScope, setPitchScope] = useState<'row' | 'tile'>('row');
   const [page, setPage] = useState<Page>('beat');
+  /** Dragging up and down changes volume instead of pitch, on every page. */
+  const [levelMode, setLevelMode] = useState(false);
+  const [snapOn, setSnapOn] = useState(readSnap);
+  const toggleSnap = useEvent(() => {
+    setSnapOn(!snapOn);
+    try {
+      window.localStorage.setItem(SNAP_KEY, snapOn ? 'off' : 'on');
+    } catch {
+      // Private mode: the choice lasts for this visit.
+    }
+  });
   const [laneSelection, setLaneSelection] = useState<LaneSelection>({ lane: 0, start: null });
   const [infoOpen, setInfoOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -330,8 +353,8 @@ export default function App() {
   const lastHoverFireRef = useRef(0);
 
   const playNow = useCallback(
-    (kind: InstrumentKind, { offset, chord }: PlayedNote, velocity: number) => {
-      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity, previewBusRef.current, chord);
+    (kind: InstrumentKind, { offset, chord, gain }: PlayedNote, velocity: number) => {
+      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity, previewBusRef.current, chord, gain);
       if (ok) {
         lastPreviewRef.current = { key: `${kind}:${offset.toFixed(3)}`, at: performance.now() };
       }
@@ -359,9 +382,9 @@ export default function App() {
   );
 
   const playKind = useCallback(
-    (kind: InstrumentKind, offset: number) => {
+    (kind: InstrumentKind, offset: number, gain = 1) => {
       void engine.unlock().then((ok) => {
-        if (ok) playNow(kind, resolveKind(patternRef.current, kind, offset), 0.9);
+        if (ok) playNow(kind, { ...resolveKind(patternRef.current, kind, offset), gain }, 0.9);
       });
     },
     [engine, playNow],
@@ -441,7 +464,7 @@ export default function App() {
     onEmpty: notifyEmpty,
     onBlocked: notifyBlocked,
   });
-  const { isPlaying, heads, nearestStep, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
+  const { isPlaying, heads, nearestStep, position, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
 
   const perform = usePerform(isPlaying, (cue.live ?? pattern).bpm);
   rollSourceRef.current = () => perform.rollRef.current;
@@ -474,9 +497,9 @@ export default function App() {
 
   const getPattern = useCallback(() => patternRef.current, []);
   const playPad = useEvent((pad: Pad, when?: number, stepDur?: number) => {
-    const note = resolveKind(patternRef.current, pad.kind, pad.offset);
+    const note = { ...resolveKind(patternRef.current, pad.kind, pad.offset), gain: gainOf(levelOf(pad)) };
     if (when !== undefined && stepDur !== undefined) {
-      engine.trigger(pad.kind, note.offset, when, stepDur, 0.92, previewBusRef.current, note.chord);
+      engine.trigger(pad.kind, note.offset, when, stepDur, 0.92, previewBusRef.current, note.chord, note.gain);
     } else if (engine.isUnlocked()) {
       playNow(pad.kind, note, 1);
     } else {
@@ -522,6 +545,7 @@ export default function App() {
 
   const tiles = useTileGestures({
     patternRef,
+    levelMode,
     apply: applyPattern,
     beginGesture,
     releaseGesture,
@@ -574,14 +598,20 @@ export default function App() {
   });
 
   /** Sounds held by fingers and keys, one per finger or key. */
-  const voicesRef = useRef(new Map<string | number, HeldVoice>());
-  const holdVoice = useEvent((id: string | number, kind: InstrumentKind, offset: number) => {
-    voicesRef.current.get(id)?.stop();
+  const voicesRef = useRef(new Map<string | number, HeldVoice & { sounds: string }>());
+  const holdVoice = useEvent((id: string | number, kind: InstrumentKind, offset: number, gain: number) => {
+    const sounds = `${kind}:${offset}`;
+    const current = voicesRef.current.get(id);
+    if (current?.sounds === sounds) {
+      current.level(gain);
+      return;
+    }
+    current?.stop();
     voicesRef.current.delete(id);
     if (!engine.isUnlocked()) return;
     const note = resolveKind(patternRef.current, kind, offset);
-    const voice = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord);
-    if (voice) voicesRef.current.set(id, voice);
+    const voice = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord, gain);
+    if (voice) voicesRef.current.set(id, { ...voice, sounds });
   });
   const dropVoice = useEvent((id: string | number) => {
     voicesRef.current.get(id)?.stop();
@@ -589,20 +619,20 @@ export default function App() {
   });
 
   /** Hold a layer's sound for as long as the finger is down. */
-  const auditionLane = useEvent((finger: number, index: number, offset: number | null) => {
-    if (offset === null || isPlaying) {
+  const auditionLane = useEvent((finger: number, index: number, note: Pick<HeldNote, 'offset' | 'level'> | null) => {
+    if (note === null || isPlaying) {
       dropVoice(finger);
       return;
     }
-    const { kind, pitch } = patternRef.current.lanes[index];
-    holdVoice(finger, kind, pitch + offset);
+    const target = patternRef.current.lanes[index];
+    holdVoice(finger, target.kind, target.pitch + note.offset, gainOf(levelOf(target), levelOf(note)));
   });
 
   const selectLane = useEvent((next: LaneSelection, quiet = false) => {
     setLaneSelection(next);
     if (quiet) return;
-    const { kind, pitch } = patternRef.current.lanes[next.lane];
-    if (next.start === null && !isPlaying) playKind(kind, pitch);
+    const target = patternRef.current.lanes[next.lane];
+    if (next.start === null && !isPlaying) playKind(target.kind, target.pitch, gainOf(levelOf(target)));
   });
 
   // Undo can remove the layer that was selected.
@@ -616,7 +646,7 @@ export default function App() {
     editLane(laneSelection.lane, (current) =>
       heldNote ? tuneNote(current, heldNote.start, value) : current.pitch === value ? current : { ...current, pitch: value },
     );
-    if (lane && !isPlaying) playKind(lane.kind, heldNote ? lane.pitch + value : value);
+    if (lane && !isPlaying) playKind(lane.kind, heldNote ? lane.pitch + value : value, gainOf(levelOf(lane), levelOf(heldNote ?? {})));
   };
 
   /* ----------------------------- keys ----------------------------- */
@@ -632,17 +662,20 @@ export default function App() {
   const [keysDown, setKeysDown] = useState<ReadonlySet<number>>(new Set());
   const showKeysDown = () => setKeysDown(new Set([...keysHeldRef.current.values()].map((key) => key.offset)));
 
+  /** Where a key press lands. With Snap off, your timing is kept as you played it. */
+  const playedAt = () => (snapOn ? nearestStep() : position());
+
   const pressKey = useEvent((id: string, offset: number) => {
     const target = patternRef.current.lanes[laneSelection.lane];
     if (!target || keysHeldRef.current.has(id)) return;
-    keysHeldRef.current.set(id, { lane: laneSelection.lane, offset, start: recordingRef.current ? nearestStep() : null });
+    keysHeldRef.current.set(id, { lane: laneSelection.lane, offset, start: recordingRef.current ? playedAt() : null });
     showKeysDown();
     if (engine.isUnlocked()) {
-      holdVoice(id, target.kind, offset);
+      holdVoice(id, target.kind, offset, gainOf(levelOf(target)));
       return;
     }
     void engine.unlock().then((ok) => {
-      if (ok && keysHeldRef.current.has(id)) holdVoice(id, target.kind, offset);
+      if (ok && keysHeldRef.current.has(id)) holdVoice(id, target.kind, offset, gainOf(levelOf(target)));
     });
   });
   const releaseKey = useEvent((id: string) => {
@@ -651,10 +684,10 @@ export default function App() {
     keysHeldRef.current.delete(id);
     dropVoice(id);
     showKeysDown();
-    const end = held.start === null ? null : nearestStep();
+    const end = held.start === null ? null : playedAt();
     if (held.start === null || end === null) return;
     const { lane: index, start, offset } = held;
-    applyPattern((latest) => recordHeld(latest, index, start, end - start, offset), { coalesce: 'record' });
+    applyPattern((latest) => recordHeld(latest, index, start, snapOn ? Math.max(1, end - start) : end - start, offset), { coalesce: 'record' });
   });
   const releaseKeys = useEvent(() => [...keysHeldRef.current.keys()].forEach(releaseKey));
   useEffect(() => {
@@ -737,6 +770,8 @@ export default function App() {
         value: pad.offset,
         onChange: (value) => pads.setTune(pads.selected, value),
         onNudge: (direction) => pads.nudge(pads.selected, direction),
+        level: levelOf(pad),
+        onLevel: (level) => pads.setLevel(pads.selected, level),
       };
     }
     if (page === 'layers') {
@@ -764,6 +799,8 @@ export default function App() {
             : nextPadOffset(pattern, { kind: lane.kind, offset: lane.pitch }, direction);
           if (next !== null) setLanePitch(next);
         },
+        level: levelOf(heldNote ?? lane),
+        onLevel: (level) => editLane(laneSelection.lane, (current) => (heldNote ? levelNote(current, heldNote.start, level) : withLevel(current, level))),
       };
     }
     const { row, step } = selection;
@@ -783,6 +820,11 @@ export default function App() {
       onNudge: (direction) => {
         const next = nextOffset(pattern, row, target, direction, PITCH_RANGE);
         if (next !== null) setTilePitch(next);
+      },
+      level: target === null ? pattern.rowLevel[row] : (pattern.cellLevel[row][step] ?? LEVEL_REST),
+      onLevel: (level) => {
+        applyPattern((current) => (target === null ? withRowLevel(current, row, level) : withCellLevel(current, row, step, level)));
+        if (!isPlaying) triggerEffective(row, step, 110);
       },
     };
   };
@@ -1225,6 +1267,7 @@ export default function App() {
         }
         if (event.repeat) return;
         if (key === 'm') setMuted((current) => !current);
+        else if (key === 'l') setLevelMode((on) => !on);
         else if (key === 'h') showPanel(panel ? null : lastTabRef.current);
         else if (key === 'd' && cueOn && (cue.isDirty || cue.armed)) cue.drop(isPlaying);
         else if (key === 'f' && document.fullscreenEnabled) void toggleFullscreen();
@@ -1275,6 +1318,10 @@ export default function App() {
   };
 
   const selectRow = useEvent(handleSelectRow);
+  const setRowLevel = useEvent((row: number, level: number) => {
+    applyPattern((current) => withRowLevel(current, row, level), { history: false });
+    if (!isPlaying) triggerRow(row, 110);
+  });
   const actions = useMemo<BoardActions>(
     () => ({
       onTilePointerDown: tiles.onPointerDown,
@@ -1286,13 +1333,18 @@ export default function App() {
       onOpenPicker: (index, anchor) => openPicker({ page: 'beat', index }, anchor),
       onToggleMute: handleToggleRowMute,
       onTuneTile: tiles.onTune,
+      onRowLevel: setRowLevel,
+      onGestureStart: beginGesture,
+      onGestureEnd: releaseGesture,
     }),
-    [handleNavigate, handleTileEnter, handleTileLeave, handleToggleRowMute, openPicker, selectRow, tiles.onClick, tiles.onPointerDown, tiles.onTune],
+    [beginGesture, releaseGesture, setRowLevel, handleNavigate, handleTileEnter, handleTileLeave, handleToggleRowMute, openPicker, selectRow, tiles.onClick, tiles.onPointerDown, tiles.onTune],
   );
 
   const { swipe } = tiles;
   const swipeNote = swipe
-    ? noteFor(getInstrument(pattern.rowInstruments[swipe.row]), resolveNote(pattern, swipe.row, swipe.step).offset)
+    ? levelMode
+      ? `${pattern.cellLevel[swipe.row][swipe.step] ?? LEVEL_REST}%`
+      : noteFor(getInstrument(pattern.rowInstruments[swipe.row]), resolveNote(pattern, swipe.row, swipe.step).offset)
     : '';
   const soloName = getInstrument(page === 'layers' && lane ? lane.kind : pattern.rowInstruments[selection.row]).name;
 
@@ -1359,7 +1411,7 @@ export default function App() {
           }}
         />
       )}
-      <div className="console" hidden={home}>
+      <div className={`console ${levelMode ? 'is-levels' : ''}`} hidden={home}>
         <header className="topBar">
           <h1 className="wordmark">
             <button type="button" onClick={() => goInside(false)} aria-label="Picardysound home page" title="Home page">
@@ -1429,6 +1481,7 @@ export default function App() {
               barStart={currentBar * STEPS}
               selection={selection}
               tall={isTransposed}
+              levelMode={levelMode}
               actions={actions}
             />
           )}
@@ -1440,6 +1493,9 @@ export default function App() {
               followDraft={cueOn}
               selection={laneSelection}
               compact={isSmall}
+              levelMode={levelMode}
+              snapOn={snapOn}
+              onToggleSnap={toggleSnap}
               onEdit={editLane}
               onGestureStart={beginGesture}
               onGestureEnd={releaseGesture}
@@ -1457,6 +1513,7 @@ export default function App() {
           )}
           {page === 'pads' && (
             <PadsView
+              levelMode={levelMode}
               pads={pads}
               pattern={pattern}
               recording={recording}
@@ -1526,6 +1583,17 @@ export default function App() {
               </button>
               <button type="button" className="key" onClick={stopSequencer} aria-label="Stop and rewind" title="Stop and rewind">
                 <Square size={13} fill="currentColor" stroke="none" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="key hasText levelKey"
+                aria-pressed={levelMode}
+                aria-label="Volume"
+                title="Drag tiles, notes or pads up and down to change their volume (L)"
+                onClick={() => setLevelMode(!levelMode)}
+              >
+                <SlidersVertical size={17} aria-hidden="true" />
+                <span>Volume</span>
               </button>
               {page === 'pads' ? (
                 <button type="button" className="key hasText recordKey" aria-pressed={recording} aria-label="Record pads" title="Write your pad hits onto the tiles" onClick={() => void handleRecord()}>

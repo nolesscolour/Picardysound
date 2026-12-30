@@ -19,6 +19,8 @@ export function patternKey(pattern: PatternSnapshot): string {
     pattern.rowPitch.join(','),
     pattern.tiles.map((row) => row.map((cell) => (cell ? '1' : '0')).join('')).join('|'),
     pattern.cellPitch.map((row) => row.map((value) => (value === null ? 'x' : value)).join(',')).join('|'),
+    pattern.rowLevel.join(','),
+    pattern.cellLevel.map((row) => row.map((value) => value ?? '').join(',')).join('|'),
     lanesKey(pattern.lanes),
   ].join('~');
 }

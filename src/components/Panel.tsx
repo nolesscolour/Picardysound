@@ -4,6 +4,7 @@ import { BEAT_FX, HOLD_FX } from '../audio/roomFx';
 import { CHORD_MODES, KEY_NAMES, SCALES, type ChordMode, type ScaleId } from '../audio/harmony';
 import { PITCH_RANGE } from '../data/instruments';
 import { formatSigned } from '../audio/theory';
+import { LEVEL_MAX, LEVEL_REST } from '../lib/level';
 import type { PerformApi } from '../hooks/usePerform';
 import { ROLL_SIZES } from '../lib/roll';
 import { BAR_CHOICES, BPM_MAX, BPM_MIN, SWING_MAX, SWING_MIN, barsIn, type PatternSnapshot } from '../lib/state';
@@ -21,6 +22,9 @@ export interface TuneTarget {
   scopes?: { id: string; label: string; active: boolean; disabled?: boolean; onPick: () => void }[];
   onChange: (value: number) => void;
   onNudge: (direction: 1 | -1) => void;
+  /** Percent, 0 to 200. */
+  level: number;
+  onLevel: (level: number) => void;
 }
 
 interface SoundPanelProps {
@@ -109,6 +113,15 @@ export function SoundPanel({
             {tune.name}
           </span>
           <output aria-live="polite">{tune.note}</output>
+          {tune.scopes && (
+            <div className="segment" role="group" aria-label="What to change">
+              {tune.scopes.map((scope) => (
+                <button type="button" key={scope.id} aria-pressed={scope.active} disabled={scope.disabled} onClick={scope.onPick}>
+                  {scope.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <Slider
           label="Tune"
@@ -123,18 +136,29 @@ export function SoundPanel({
           {...gesture}
         />
         <div className="tuneFoot">
-          {tune.scopes && (
-            <div className="segment" role="group" aria-label="What to tune">
-              {tune.scopes.map((scope) => (
-                <button type="button" key={scope.id} aria-pressed={scope.active} disabled={scope.disabled} onClick={scope.onPick}>
-                  {scope.label}
-                </button>
-              ))}
-            </div>
-          )}
-          <button type="button" className="key hasText" disabled={tune.value === 0} onClick={() => tune.onChange(0)}>
-            <RotateCcw size={14} aria-hidden="true" />
-            Reset
+          <Slider
+            label="Volume"
+            valueText={`${tune.level}%`}
+            value={tune.level}
+            min={0}
+            max={LEVEL_MAX}
+            rest={LEVEL_REST}
+            accent={tune.color}
+            onChange={tune.onLevel}
+            {...gesture}
+          />
+          <button
+            type="button"
+            className="key"
+            aria-label="Reset tuning and volume"
+            title="Reset"
+            disabled={tune.value === 0 && tune.level === LEVEL_REST}
+            onClick={() => {
+              if (tune.value !== 0) tune.onChange(0);
+              if (tune.level !== LEVEL_REST) tune.onLevel(LEVEL_REST);
+            }}
+          >
+            <RotateCcw size={15} aria-hidden="true" />
           </button>
         </div>
       </section>
@@ -169,7 +193,7 @@ export function SoundPanel({
       </section>
 
       <section aria-label="Level">
-        <Slider label="Volume" valueText={`${percent}%`} value={percent} min={0} max={100} onChange={(value) => onVolume(value / 100)} />
+        <Slider label="Master" valueText={`${percent}%`} value={percent} min={0} max={100} onChange={(value) => onVolume(value / 100)} />
         {cueVolume !== null && (
           <Slider
             label="Headphones"

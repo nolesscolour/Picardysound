@@ -18,7 +18,9 @@ npm test          # unit tests (Vitest)
 
 **Beat.** Ten rows of sounds, sixteen steps to a bar. Tap or drag to place tiles. Drag a lit tile up or down to change its note, or sideways to erase. Press a sound's name to swap it, its note to tune the row, or `M` to mute it.
 
-**Layers.** For sounds that last. Press + to add a layer and pick its sound, up to sixteen. Drag along its line to hold a sound for that long. Drag either end to stretch it, the middle to move it, or up and down to change its note. Double-press or `Delete` removes it. The ⋯ beside a layer changes its sound, duplicates, mutes or deletes it. Layers loop with the tiles, and Shuffle here writes chords in your key.
+**Layers.** For sounds that last. Press + to add a layer and pick its sound, up to sixteen. Drag along its line, and the sound starts and stops exactly where your finger does. Drag either end to stretch it, the middle to move it, or up and down to change its note. The ends of the chosen note can be caught from just outside it. Zoom in to work on fine edges, down to one beat across the screen, and drag the ruler to slide along the loop. Snap holds notes to the grid when you want that. Double-press or `Delete` removes a note. The ⋯ beside a layer changes its sound, duplicates, mutes or deletes it. Layers loop with the tiles, and Shuffle here writes chords in your key.
+
+**Volume.** Press Volume, then drag any tile, note or pad up or down, or drag the name or number of a row or layer. 100% is normal, 200% is 12 dB up, 0% is silent. A tile's volume adds to its row's, and a note's to its layer's. Taps can't remove tiles while Volume is on. The Sound panel and the Layers bar have the same fader. The kick already sits near the limiter, so it gains less than other sounds; to bring it out, turn the others down.
 
 **Pads.** Sixteen pads, each with its own sound and note. In Tune, drag a pad up or down. Repeat rolls a held pad in time with the beat. Spread puts one sound on all sixteen pads, climbing through your scale. Record pads writes your hits onto the tiles, and one undo removes the take.
 
@@ -53,6 +55,7 @@ Everything saves on your device. **Share loop** copies a link with the tiles, la
 | `Alt` + `↑` `↓` | Tune a tile |
 | `Shift` + click | Select a tile without switching it |
 | `Cmd/Ctrl` + `Z` | Undo (add `Shift` to redo) |
+| `L` | Volume mode |
 | `M`, `F`, `?` | Mute the room, full screen, guide |
 | `D` | Drop your edits to the room, with cue on |
 
@@ -67,7 +70,7 @@ The app always fits the window. Press Hide controls, or swipe that bar down, and
 - **Held notes:** `src/audio/lanePlayer.ts` compares what each layer should hold with what is sounding, once per step, so edits work mid-note.
 - **Recordings:** `src/audio/recorder.ts` takes the sound, `src/audio/sampleMaths.ts` trims, finds the note and renders the shape, and `src/lib/recordings.ts` keeps them in IndexedDB.
 - **Smoothness:** the playhead lives outside React (`src/lib/heads.ts`), so playing never redraws the app.
-- **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 4; links from versions 2 and 3 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
+- **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 5; links from versions 2 to 4 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
 - **PWA:** installable manifest, generated service worker precaching the app shell and assets for offline use, app icons and favicon.
 - **Accessibility:** native buttons with `aria-pressed` state and descriptive tile labels, roving tab index, visible focus rings, labelled sliders with value text, live pitch readouts and toasts, focus-trapped dialogs (field guide, drawer, picker, row inspector relationship), `Esc` handling with focus restoration, and reduced-motion support.
 

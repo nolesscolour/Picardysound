@@ -3,7 +3,7 @@ import { getAudioEngine } from '../audio/engine';
 import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
 import { LanePlayer } from '../audio/lanePlayer';
 import { STOPPED, createHeadStore, type HeadStore } from '../lib/heads';
-import { cellNote, cueCellNote, cueLaneNote, laneNote, layersHaveSound, swingDelay, type PlaybackLayers } from '../lib/layers';
+import { cellNote, cueCellNote, cueLaneChanges, laneChanges, layersHaveSound, swingDelay, type PlaybackLayers } from '../lib/layers';
 import { rollStep, type Roll } from '../lib/roll';
 import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
@@ -38,6 +38,8 @@ export interface SequencerApi {
   heads: HeadStore;
   /** Step closest to what you are hearing now, or null when stopped. */
   nearestStep: () => number | null;
+  /** The same, between steps. */
+  position: () => number | null;
   /** Start from step 0 (restarts if already playing). Returns true if playback started. */
   startFromTop: () => Promise<boolean>;
   /** Resume from the paused step, or start from the top when stopped. */
@@ -118,6 +120,7 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
             velocityFor(inst, liveStep),
             'live',
             live.chord,
+            live.gain,
           );
         }
         const cue = cueCellNote(layers, row, step);
@@ -131,15 +134,19 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
             velocityFor(inst, step),
             'cue',
             cue.chord,
+            cue.gain,
           );
         }
       }
 
-      held.live.sync((lane) => laneNote(layers.live, lane, liveStep), time + swingDelay(step, stepDur, layers.live.swing));
-      held.cue.sync(
-        (lane) => cueLaneNote(layers, lane, step),
-        time + swingDelay(step, stepDur, (layers.cue ?? layers.live).swing),
-      );
+      // Places inside a step swing with the tiles, so a note drawn on the grid still lands on them.
+      const within = (swing: number) => {
+        const from = time + swingDelay(step, stepDur, swing);
+        const to = time + stepDur + swingDelay(step + 1, stepDur, swing);
+        return (at: number) => from + at * (to - from);
+      };
+      held.live.sync((lane) => laneChanges(layers.live, lane, liveStep), within(layers.live.swing));
+      held.cue.sync((lane) => cueLaneChanges(layers, lane, step), within((layers.cue ?? layers.live).swing));
 
       queueRef.current.push({ step, liveStep, time, stepDur });
       if (queueRef.current.length > 16) queueRef.current.splice(0, queueRef.current.length - 16);
@@ -287,14 +294,18 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     };
   }, [held, stopAnimation, stopTicker]);
 
-  const nearestStep = useCallback((): number | null => {
+  const position = useCallback((): number | null => {
     const ctx = engine.getContext();
     if (!ctx || modeRef.current !== 'playing') return null;
     const stepDur = 60 / optionsRef.current.getLayers().live.bpm / 4;
     // Judge the hit against what was in your ears, not what was being sent to the speakers.
     const heard = ctx.currentTime - engine.getSyncDelay() - (ctx.outputLatency || ctx.baseLatency || 0);
-    return Math.max(0, Math.round(clockRef.current.step - (clockRef.current.time - heard) / stepDur));
+    return Math.max(0, clockRef.current.step - (clockRef.current.time - heard) / stepDur);
   }, [engine]);
+  const nearestStep = useCallback((): number | null => {
+    const at = position();
+    return at === null ? null : Math.round(at);
+  }, [position]);
 
-  return { isPlaying, heads, nearestStep, startFromTop, resumeOrStart, toggle, pause, stop };
+  return { isPlaying, heads, nearestStep, position, startFromTop, resumeOrStart, toggle, pause, stop };
 }

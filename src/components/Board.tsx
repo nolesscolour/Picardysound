@@ -11,6 +11,8 @@ import { ROWS, STEPS, getInstrument, noteFor, type InstrumentKind } from '../dat
 import { formatSigned } from '../audio/theory';
 import type { HeadStore } from '../lib/heads';
 import { resolveKind, type Feel } from '../lib/layers';
+import { LEVEL_MAX, LEVEL_REST } from '../lib/level';
+import { startLevelDrag } from '../hooks/useLevelDrag';
 import { stepsIn, type PatternSnapshot } from '../lib/state';
 import { SoundBar } from './SoundBar';
 
@@ -31,6 +33,9 @@ export interface BoardActions {
   onToggleMute: (row: number) => void;
   /** Alt + up/down on a focused tile: the keyboard version of swiping it. */
   onTuneTile: (row: number, step: number, direction: 1 | -1) => void;
+  onRowLevel: (row: number, level: number) => void;
+  onGestureStart: () => void;
+  onGestureEnd: () => void;
 }
 
 interface BoardProps {
@@ -43,6 +48,8 @@ interface BoardProps {
   selection: Cell;
   /** Narrow screens: sounds across, time down. */
   tall: boolean;
+  /** Show volumes, and drag to change them. */
+  levelMode: boolean;
   actions: BoardActions;
 }
 
@@ -54,6 +61,9 @@ interface RowProps {
   tiles: boolean[];
   cellPitch: (number | null)[];
   rowPitch: number;
+  cellLevel: (number | null)[];
+  rowLevel: number;
+  levelMode: boolean;
   muted: boolean;
   feel: Feel;
   barStart: number;
@@ -71,6 +81,9 @@ const TileRow = memo(function TileRow({
   tiles,
   cellPitch,
   rowPitch,
+  cellLevel,
+  rowLevel,
+  levelMode,
   muted,
   feel,
   barStart,
@@ -109,6 +122,17 @@ const TileRow = memo(function TileRow({
 
   const isCurrent = selected >= 0;
   const baseNote = heard(null);
+  const dragRowLevel = levelMode
+    ? (event: ReactPointerEvent<HTMLElement>) => {
+        actions.onNavigate(row, Math.max(barStart, selected));
+        startLevelDrag(event, {
+          level: rowLevel,
+          onChange: (level) => actions.onRowLevel(row, level),
+          onStart: actions.onGestureStart,
+          onEnd: actions.onGestureEnd,
+        });
+      }
+    : undefined;
   return (
     <div
       className={`tileRow ${isCurrent ? 'is-current' : ''} ${muted ? 'is-row-muted' : ''}`}
@@ -118,25 +142,31 @@ const TileRow = memo(function TileRow({
         <button
           type="button"
           className="rowPick"
+          onPointerDown={tall ? dragRowLevel : undefined}
           onClick={(event) => (tall ? actions.onSelectRow(row) : actions.onOpenPicker(row, event.currentTarget))}
           aria-haspopup={tall ? undefined : 'dialog'}
           aria-pressed={tall ? isCurrent : undefined}
           aria-label={tall ? `Select ${inst.name}, row ${row + 1}` : `Row ${row + 1}: ${inst.name}${muted ? ', muted' : ''}. Change sound`}
           title={tall ? inst.name : 'Change sound'}
         >
-          <span className="rowName">{tall ? inst.short : inst.name}</span>
+          <span className="rowName">{tall ? (levelMode ? rowLevel : inst.short) : inst.name}</span>
         </button>
         {!tall && (
           <>
             <button
               type="button"
-              className={`rowNote ${rowPitch !== 0 ? 'is-edited' : ''}`}
+              className={`rowNote ${(levelMode ? rowLevel !== LEVEL_REST : rowPitch !== 0) ? 'is-edited' : ''}`}
+              onPointerDown={dragRowLevel}
               onClick={() => actions.onSelectRow(row)}
               aria-pressed={isCurrent}
-              aria-label={`Tune ${inst.name}. Sounds ${baseNote}${rowPitch !== 0 ? `, tuned ${formatSigned(rowPitch)}` : ''}`}
-              title="Select to tune"
+              aria-label={
+                levelMode
+                  ? `Volume of ${inst.name}, ${rowLevel}%`
+                  : `Tune ${inst.name}. Sounds ${baseNote}${rowPitch !== 0 ? `, tuned ${formatSigned(rowPitch)}` : ''}`
+              }
+              title={levelMode ? 'Drag up or down' : 'Select to tune'}
             >
-              {baseNote}
+              {levelMode ? rowLevel : baseNote}
             </button>
             <button
               type="button"
@@ -159,6 +189,8 @@ const TileRow = memo(function TileRow({
               const step = barStart + beat * 4 + part;
               const isOn = tiles[step];
               const tuned = cellPitch[step];
+              const level = cellLevel[step] ?? LEVEL_REST;
+              const showLevel = isOn && (levelMode || level !== LEVEL_REST);
               const place = tiles.length > STEPS ? `bar ${Math.floor(step / STEPS) + 1}, step ${(step % STEPS) + 1}` : `step ${step + 1}`;
               return (
                 <button
@@ -168,9 +200,10 @@ const TileRow = memo(function TileRow({
                   data-tile
                   data-row={row}
                   data-step={step}
-                  className={`tile ${isOn ? 'is-on' : ''} ${selected === step ? 'is-selected' : ''}`}
+                  className={`tile ${isOn ? 'is-on' : ''} ${selected === step ? 'is-selected' : ''} ${showLevel ? 'has-level' : ''}`}
+                  style={showLevel ? ({ '--level': level / LEVEL_MAX } as CSSProperties) : undefined}
                   aria-pressed={isOn}
-                  aria-label={`${inst.name}, ${place}, ${isOn ? 'on' : 'off'}, sounds ${heard(step)}`}
+                  aria-label={`${inst.name}, ${place}, ${isOn ? 'on' : 'off'}, sounds ${heard(step)}${isOn && level !== LEVEL_REST ? `, volume ${level}%` : ''}`}
                   tabIndex={tabStop && selected === step ? 0 : -1}
                   onPointerDown={(event) => actions.onTilePointerDown(event, row, step)}
                   onPointerEnter={() => actions.onTilePointerEnter(row, step)}
@@ -179,7 +212,7 @@ const TileRow = memo(function TileRow({
                   onClick={(event) => actions.onTileClick(event, row, step)}
                   onKeyDown={(event) => handleKey(event, step)}
                 >
-                  {isOn && tuned !== null && <span aria-hidden="true">{heard(step)}</span>}
+                  {isOn && (levelMode || tuned !== null) && <span aria-hidden="true">{levelMode ? level : heard(step)}</span>}
                 </button>
               );
             })}
@@ -190,7 +223,7 @@ const TileRow = memo(function TileRow({
   );
 });
 
-export function Board({ pattern, heads, followDraft, barStart, selection, tall, actions }: BoardProps) {
+export function Board({ pattern, heads, followDraft, barStart, selection, tall, levelMode, actions }: BoardProps) {
   const gridRef = useRef<HTMLDivElement>(null);
   const loop = stepsIn(pattern);
 
@@ -257,6 +290,9 @@ export function Board({ pattern, heads, followDraft, barStart, selection, tall, 
             tiles={pattern.tiles[index]}
             cellPitch={pattern.cellPitch[index]}
             rowPitch={pattern.rowPitch[index]}
+            cellLevel={pattern.cellLevel[index]}
+            rowLevel={pattern.rowLevel[index]}
+            levelMode={levelMode}
             muted={pattern.rowMuted[index]}
             feel={feel}
             barStart={barStart}

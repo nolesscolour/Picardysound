@@ -20,7 +20,11 @@ const MOVES = [
   },
   {
     title: 'Hold a sound under the beat',
-    body: 'Open Layers, press + and drag along the line. The sound lasts as long as the bar you draw. Drag its end to stretch it, its middle to move it, or up and down to change the note. The tiles keep playing on top.',
+    body: 'Open Layers, press + and drag along the line. The sound starts and stops exactly where you do. Drag either end to stretch it, its middle to move it, or up and down to change the note. Zoom in for fine edges, and drag the ruler to slide along. Snap holds everything to the grid.',
+  },
+  {
+    title: 'Set the volume',
+    body: 'Press Volume, then drag any tile, note, pad or name up or down. 100% is normal and 200% is the loudest. Taps won’t remove tiles while it’s on. The same fader is in Sound.',
   },
   {
     title: 'Record your own sound',
@@ -62,6 +66,7 @@ const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['Delete'], label: 'Delete a held note' },
   { keys: ['Shift', 'Click'], label: 'Select a tile without switching it' },
   { keys: ['⌘/Ctrl', 'Z'], label: 'Undo. Add Shift to redo' },
+  { keys: ['L'], label: 'Volume mode on or off' },
   { keys: ['M'], label: 'Mute the room' },
   { keys: ['D'], label: 'Drop your edits, with cue on' },
   { keys: ['F'], label: 'Full screen' },

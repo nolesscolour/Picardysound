@@ -166,6 +166,16 @@ describe('keys', () => {
     expect(wrapped.lanes[0].notes.map(({ start, length }) => [start, length])).toEqual(expect.arrayContaining([[14, 2], [0, 2]]));
   });
 
+  it('keeps your timing, and hears a smooth melody as one line', () => {
+    let pattern = recordHeld(withLane('piano'), 0, 1.3, 2.9, 0);
+    pattern = recordHeld(pattern, 0, 4.1, 2, 4);
+    expect(pattern.lanes).toHaveLength(1);
+    const [first, second] = pattern.lanes[0].notes;
+    expect(first.start).toBeCloseTo(1.3, 1);
+    expect(first.start + first.length).toBe(second.start);
+    expect(second.start).toBeCloseTo(4.1, 1);
+  });
+
   it('lengthens a note played twice instead of stacking it', () => {
     const pattern = recordHeld(recordHeld(withLane('piano'), 0, 2, 3, 0), 0, 4, 4, 0);
     expect(pattern.lanes).toHaveLength(1);

@@ -2,20 +2,23 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type P
 import { getAudioEngine } from '../audio/engine';
 import { PITCH_RANGE } from '../data/instruments';
 import { nextOffset } from '../lib/layers';
+import { LEVEL_REST, dragLevel } from '../lib/level';
 import { SWIPE_START, swipeNotches } from '../lib/swipe';
-import { withTile, type PatternSnapshot } from '../lib/state';
+import { withCellLevel, withTile, type PatternSnapshot } from '../lib/state';
 import type { HistoryApi } from './usePatternHistory';
 import { useEvent } from './useEvent';
 
 interface TileGestureOptions extends Pick<HistoryApi, 'apply' | 'beginGesture' | 'releaseGesture' | 'endGesture'> {
   patternRef: RefObject<PatternSnapshot>;
+  /** Dragging a lit tile changes its volume instead of its note, and a tap only selects it. */
+  levelMode: boolean;
   selectTile: (row: number, step: number, scope: 'auto' | 'tile') => void;
   /** Sound a tile after a short delay, so fast drags don't stack notes. */
   preview: (row: number, step: number, delay: number, velocity?: number) => void;
 }
 
-/** Tap toggles. Up and down on a lit tile tunes it, sideways erases. Dragging from an empty tile paints. */
-export function useTileGestures({ patternRef, apply, beginGesture, releaseGesture, endGesture, selectTile, preview }: TileGestureOptions) {
+/** Tap toggles. Up and down on a lit tile tunes it, sideways erases. Dragging from an empty tile paints. In volume mode, lit tiles are safe from taps. */
+export function useTileGestures({ patternRef, levelMode, apply, beginGesture, releaseGesture, endGesture, selectTile, preview }: TileGestureOptions) {
   const engine = getAudioEngine();
   /** One entry per finger, so several can work at once. */
   const fingersRef = useRef(new Map<number, () => void>());
@@ -81,6 +84,26 @@ export function useTileGestures({ patternRef, apply, beginGesture, releaseGestur
     const box = document.getElementById(`tile-${row}-${step}`)?.getBoundingClientRect();
     setSwipe({ row, step, x: box ? box.left + box.width / 2 : 0, y: box ? box.top : startY });
     void engine.unlock();
+    if (levelMode) {
+      const from = patternRef.current.cellLevel[row][step] ?? LEVEL_REST;
+      const travelled = (event: PointerEvent) => startY - event.clientY;
+      track(
+        pointerId,
+        (event) => {
+          const travel = travelled(event);
+          const level = dragLevel(from, Math.sign(travel) * Math.max(0, Math.abs(travel) - SWIPE_START));
+          apply((current) => withCellLevel(current, row, step, level), { history: false });
+          // Waits for the finger to settle, so a drag doesn't machine-gun the sound.
+          preview(row, step, 110);
+        },
+        () => {
+          swipingRef.current = false;
+          setSwipe(null);
+          releaseGesture();
+        },
+      );
+      return;
+    }
     let done = 0;
     track(
       pointerId,
@@ -187,13 +210,20 @@ export function useTileGestures({ patternRef, apply, beginGesture, releaseGestur
       if (Math.max(dx, dy) < SWIPE_START) return;
       detach();
       if (pageScrolls) return;
-      if (dy > dx) startSwipe(pointerId, row, step, startY);
+      if (dy > dx || levelMode) startSwipe(pointerId, row, step, startY);
       else startPaint(pointerId, row, step, false);
     }
     function onUp(up: PointerEvent) {
       if (up.pointerId !== pointerId) return;
       detach();
-      toggle(row, step);
+      if (!levelMode || !isOn) {
+        toggle(row, step);
+        return;
+      }
+      selectTile(row, step, 'tile');
+      void engine.unlock().then((ok) => {
+        if (ok) preview(row, step, 0);
+      });
     }
     function onCancel(cancel: PointerEvent) {
       if (cancel.pointerId === pointerId) detach();

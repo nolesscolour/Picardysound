@@ -2,7 +2,9 @@ import { Mic, Undo2 } from 'lucide-react';
 import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { getInstrument, noteFor } from '../data/instruments';
 import type { PadsApi } from '../hooks/usePads';
+import { startLevelDrag } from '../hooks/useLevelDrag';
 import { resolveKind } from '../lib/layers';
+import { LEVEL_MAX, LEVEL_REST, levelOf } from '../lib/level';
 import { KITS, PAD_KEYS, REPEATS } from '../lib/pads';
 import { swipeNotches } from '../lib/swipe';
 import type { PatternSnapshot } from '../lib/state';
@@ -12,6 +14,8 @@ interface PadsViewProps {
   pads: PadsApi;
   pattern: PatternSnapshot;
   recording: boolean;
+  /** Show volumes, and drag pads to change them. */
+  levelMode: boolean;
   showKeys: boolean;
   onOpenPicker: (pad: number, anchor: HTMLElement) => void;
   /** Record something with the microphone for the selected pad. */
@@ -21,7 +25,7 @@ interface PadsViewProps {
 /** Pad 1 sits bottom left, so the drums are under your thumbs. */
 const LAYOUT = [12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3];
 
-export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker, onRecordSound }: PadsViewProps) {
+export function PadsView({ pads, pattern, recording, levelMode, showKeys, onOpenPicker, onRecordSound }: PadsViewProps) {
   const dragsRef = useRef(new Map<number, { y: number; done: number; pad: number }>());
   const note = (index: number) => {
     const pad = pads.pads[index];
@@ -32,7 +36,9 @@ export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker, onR
     if (event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     pads.press(index);
-    if (pads.tuning) dragsRef.current.set(event.pointerId, { y: event.clientY, done: 0, pad: index });
+    if (levelMode) {
+      startLevelDrag(event, { level: levelOf(pads.pads[index]), onChange: (level) => pads.setLevel(index, level), onStart: () => {}, onEnd: () => {} });
+    } else if (pads.tuning) dragsRef.current.set(event.pointerId, { y: event.clientY, done: 0, pad: index });
   };
   const handleMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = dragsRef.current.get(event.pointerId);
@@ -55,13 +61,15 @@ export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker, onR
       <div className="padGrid">
         {LAYOUT.map((index) => {
           const inst = getInstrument(pads.pads[index].kind);
+          const level = levelOf(pads.pads[index]);
+          const showLevel = levelMode || level !== LEVEL_REST;
           return (
             <button
               type="button"
               key={index}
-              className={`pad ${pads.selected === index ? 'is-selected' : ''} ${pads.held.has(index) ? 'is-down' : ''}`}
-              style={{ '--row-color': inst.color } as CSSProperties}
-              aria-label={`Pad ${index + 1}: ${inst.name}, ${note(index)}`}
+              className={`pad ${pads.selected === index ? 'is-selected' : ''} ${pads.held.has(index) ? 'is-down' : ''} ${showLevel ? 'has-level' : ''}`}
+              style={{ '--row-color': inst.color, '--level': level / LEVEL_MAX } as CSSProperties}
+              aria-label={`Pad ${index + 1}: ${inst.name}, ${note(index)}${level !== LEVEL_REST ? `, volume ${level}%` : ''}`}
               onPointerDown={(event) => handleDown(event, index)}
               onPointerMove={handleMove}
               onPointerUp={(event) => handleUp(event, index)}
@@ -75,7 +83,7 @@ export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker, onR
               }}
             >
               <span className="padName">{inst.name}</span>
-              <span className="padNote">{note(index)}</span>
+              <span className="padNote">{levelMode ? `${level}%` : note(index)}</span>
               {showKeys && <kbd aria-hidden="true">{PAD_KEYS[index]}</kbd>}
             </button>
           );

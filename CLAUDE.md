@@ -40,12 +40,12 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## State & share invariants (`src/lib/state.ts`)
 
-- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16) }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
+- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], rowLevel: number[10], cellLevel: (number|null)[10][16×bars], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16) }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
 - Key, scale and chord apply at play time in `resolveNote` (`lib/layers.ts`, theory in `audio/harmony.ts`); stored offsets are never rewritten. Show and play notes through `resolveNote`, not raw offsets. The kick ignores the scale.
 - `AppState` adds `volume` (default `0.68`) and `hoverSound` (default `true`).
 - `STORAGE_KEY = 'picardy-state-v3'`, falling back to `LEGACY_STORAGE_KEY = 'grooveby-state-v2'` on read. Missing feel fields load as straight swing and scale `free`, so old loops sound unchanged; autosave writes the whole `AppState` via effect in `App.tsx`.
 - BPM bounds `BPM_MIN = 50`, `BPM_MAX = 128`; out-of-range values clamp.
-- Share codec version `4`; version 2 and 3 links still decode. Byte layout: `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, noteCount, (start, length, offset+12)×n)×laneCount]`. An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
+- Share codec version `5`; versions 2, 3 and 4 still decode (tests hold real old links). Byte layout: `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, level, noteCount (2), (start×32 (2), length×32 (2), offset+12, level)×n)×laneCount, rowLevel×10, cellLevelCount (2), (row, step, level)×n]`. An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
 - Deliberately removed from v1: focus timer/session, presets, chime, `formatCountdown`, `useFocusTimer`, `presets.ts`, `MobileDeck`, left tool rail. `coerceAppState` ignores legacy `presetId`/`durationMin`. Do not reintroduce them; tests assert their absence.
 - Share links are origin-relative (`window.location.origin + pathname + search + #p=…`).
 
@@ -72,6 +72,21 @@ No linter is configured. `npm run build` is the type-check gate.
 - `lib/roll.ts`: looping a zone only remaps which step the room plays. The clock never stops, which is what makes release land on the right beat.
 - `audio/roomFx.ts` sits on the `live` mix before the limiter. The cue mix has none, so headphones stay clean. Chop, Wobble and Pump are scheduled per step in `tick` and need the beat running.
 - Recording uses `nearestStep()`, corrected for output latency. Playback effects that react to `isPlaying` must check `recordingRef`, because it is set before the `recording` state.
+
+## Volumes
+
+- `lib/level.ts`: percent, 0 to 200, 100 is normal. `gainOf` multiplies stacked levels and squares them. `level` on lanes, notes and pads is only stored when it isn't 100: always set it with `withLevel`. Tiles use null for 100, and a tile that is turned off forgets its level.
+- Volume mode (`levelMode` in `App.tsx`, `L`) turns vertical drags into volume on tiles, notes, pads and names. Taps on lit tiles only select. `useLevelDrag.ts` is the shared drag for anything that is also a button.
+- The mix limiter holds the kick back: at 200% it gains about 3 dB where others gain 11.
+
+## Free timing on Layers
+
+- Note starts and lengths are in steps but needn't be whole. They are multiples of `FINE` (1/32 step), a power of two, so they stay exact; notes are identified by `start`. `SHORTEST` is 1/4 step.
+- `laneChanges` lists what a layer does within one step, and `LanePlayer.sync` plays each change at its own time. Swing bends the time inside a step, so notes on the grid still land with the tiles.
+- Snap is a device setting (`picardy-snap`), off by default. It affects drawing, dragging, arrow keys and recording from Keys.
+- Zoom only changes `view` (`from`, `visible`) in `LanesView`. Nothing really scrolls. The ruler pans.
+- Drags keep the finger's distance from the edge it caught. Don't snap an edge to the finger.
+- The Layers bar keeps its height when a note is chosen, or the lines move under the finger.
 
 ## Recordings, keys and MIDI
 

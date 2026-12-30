@@ -15,6 +15,9 @@ import {
   LEGACY_STORAGE_KEY,
   withBars,
   type PatternSnapshot,
+  withCellLevel,
+  withRowLevel,
+  createDefaultPattern,
 } from './state';
 import { DEFAULT_BPM, DEFAULT_ROW_INSTRUMENTS, INSTRUMENTS, ROWS, STEPS } from '../data/instruments';
 import type { Lane } from './lanes';
@@ -23,6 +26,9 @@ import { SHUFFLE_TEMPOS } from '../data/shuffle';
 function toToken(bytes: number[]): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+
+/** Row volumes, then no tile volumes. */
+const LEVELS = [...Array<number>(ROWS).fill(100), 0, 0];
 
 function baseShareBytes(): number[] {
   return [
@@ -42,6 +48,7 @@ function baseShareBytes(): number[] {
     0,
     ...Array<number>(3).fill(12),
     0, // layers
+    ...LEVELS,
   ];
 }
 
@@ -122,10 +129,35 @@ describe('share codec', () => {
     const base = patternFromSteps([[0]], 100, { lanes });
     expect(decodeShare(encodeShare(base))).toEqual(base);
     const withNotes = (notes: number[][]) =>
-      toToken([...baseShareBytes().slice(0, shareHeaderBytes(1)), 0, 0, 13, 1, 0, 0, 12, 0, notes.length, ...notes.flat()]);
+      toToken([...baseShareBytes().slice(0, shareHeaderBytes(1)), 0, 0, 13, 1, 0, 0, 12, 0, 100, notes.length, 0, ...notes.flatMap(([start, length, offset]) => [(start * 32) & 255, (start * 32) >> 8, (length * 32) & 255, (length * 32) >> 8, offset, 100]), ...LEVELS]);
     expect(decodeShare(withNotes([[0, 4, 12]]))).not.toBeNull();
     expect(decodeShare(withNotes([[0, 4, 12], [2, 4, 12]]))).toBeNull();
     expect(decodeShare(withNotes([[12, 5, 12]]))).toBeNull();
+    expect(decodeShare(withNotes([[1, 0, 12]]))).toBeNull();
+  });
+
+  it('carries volumes and notes that sit off the grid', () => {
+    const base = createDefaultPattern();
+    const lanes: Lane[] = [
+      { kind: 'pad', pitch: 1, muted: false, level: 140, notes: [{ start: 0.71875, length: 3.40625, offset: 2, level: 35 }, { start: 14.5, length: 1.5, offset: 0 }] },
+    ];
+    let loud = withRowLevel(withCellLevel(withCellLevel({ ...base, lanes }, 0, 4, 200), 3, 6, 0), 2, 60);
+    expect(decodeShare(encodeShare(loud))).toEqual(loud);
+    loud = withBars(loud, 4);
+    expect(loud.cellLevel[0][36]).toBe(200);
+    expect(decodeShare(encodeShare(loud))).toEqual(loud);
+    const tooLoud = baseShareBytes();
+    tooLoud[tooLoud.length - 3] = 201;
+    expect(decodeShare(toToken(tooLoud))).toBeNull();
+  });
+
+  it('opens links made before volumes existed, exactly as they were', () => {
+    // Made by the build before this one.
+    const decoded = decodeShare('BGEyAgEAAgwMDAwMDAwMDAwREREREBAQEERERERJTElMAQEBAUBAQECIiIiIBAQEBAEBAQGCgoKCAAECBAUGBwkPEAIAAQADAxECAAsOAAIABwoJFA8BDgwBAQQEDA')!;
+    expect([decoded.bpm, decoded.key, decoded.tiles[0].length, decoded.cellPitch[3][3], decoded.rowMuted[1]]).toEqual([97, 2, 32, 5, true]);
+    expect(decoded.lanes).toEqual([{kind: 'pad', pitch: 2, muted: false, notes: [{start: 0, length: 7, offset: -2}, {start: 9, length: 20, offset: 3}]}, {kind: 'bass', pitch: 0, muted: true, notes: [{start: 4, length: 4, offset: 0}]}]);
+    expect(decoded.rowLevel.every((level) => level === 100)).toBe(true);
+    expect(decoded.cellLevel.flat().every((level) => level === null)).toBe(true);
   });
 
   it('never encodes zero-valued tile overrides', () => {
@@ -141,8 +173,8 @@ describe('share codec', () => {
 
   it('rejects unknown voices, stray mute bits, bad overrides and wrong lengths', () => {
     const header = shareHeaderBytes(1);
-    expect(baseShareBytes()).toHaveLength(header + 4);
-    expect(decodeShare(toToken([...baseShareBytes().slice(0, header), 0, 0, 13, 0]))).not.toBeNull();
+    expect(baseShareBytes()).toHaveLength(header + 4 + LEVELS.length);
+    expect(decodeShare(toToken([...baseShareBytes().slice(0, header), 0, 0, 13, 0, ...LEVELS]))).not.toBeNull();
 
     const badVoice = baseShareBytes();
     badVoice[37] = INSTRUMENTS.length;
@@ -255,11 +287,15 @@ describe('storage coercion', () => {
     const state = createDefaultState();
     state.cellPitch[0][1] = 0;
     state.cellPitch[2][4] = 5;
+    state.cellLevel[2][4] = 500;
+    state.cellLevel[2][5] = 100;
+    state.rowLevel[1] = Number.NaN;
     state.rowPitch[3] = 0;
     const coerced = coerceAppState(state);
     expect(coerced).not.toBeNull();
     expect(coerced!.cellPitch[0][1]).toBeNull();
     expect(coerced!.cellPitch[2][4]).toBe(5);
+    expect([coerced!.cellLevel[2][4], coerced!.cellLevel[2][5], coerced!.rowLevel[1]]).toEqual([200, null, 100]);
     expect(coerced!.rowPitch[3]).toBe(0);
     expect(countAllPitchEdits(coerced!)).toBe(1);
   });

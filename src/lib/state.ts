@@ -10,7 +10,8 @@ import {
   isInstrumentKind,
   type InstrumentKind,
 } from '../data/instruments';
-import { LANES, addNote, coerceLanes, resizeLane, tuneNote, type Lane } from './lanes';
+import { FINE, LANES, SHORTEST, addNote, coerceLanes, levelNote, resizeLane, tuneNote, type Lane } from './lanes';
+import { LEVEL_MAX, LEVEL_REST, coerceLevel, levelOf, withLevel } from './level';
 
 export const STORAGE_KEY = 'picardy-state-v3';
 /** Loops saved before the rename. Read once, never written. */
@@ -44,6 +45,10 @@ export interface PatternSnapshot {
   cellPitch: (number | null)[][];
   rowInstruments: InstrumentKind[];
   rowMuted: boolean[];
+  /** Percent, 0 to 200. */
+  rowLevel: number[];
+  /** Percent on top of the row's, or null for 100. */
+  cellLevel: (number | null)[][];
   bpm: number;
   /** 50 is straight, 75 is the heaviest shuffle. */
   swing: number;
@@ -74,6 +79,7 @@ export function withBars(pattern: PatternSnapshot, bars: number): PatternSnapsho
     ...pattern,
     tiles: pattern.tiles.map(resize),
     cellPitch: pattern.cellPitch.map(resize),
+    cellLevel: pattern.cellLevel.map(resize),
     lanes: pattern.lanes.map((lane) => resizeLane(lane, from, bars * STEPS)),
   };
 }
@@ -100,6 +106,7 @@ export interface PatternOptions {
   muted?: boolean[];
   rowPitch?: number[];
   cellPitch?: (number | null)[][];
+  rowLevel?: number[];
   bars?: number;
   feel?: Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>;
   lanes?: Lane[];
@@ -119,8 +126,10 @@ export function patternFromSteps(stepsByRow: number[][], bpm: number, options: P
   const cellPitch = Array.from({ length: ROWS }, (_, row) =>
     Array.from({ length }, (_, step) => options.cellPitch?.[row]?.[step] ?? null),
   );
+  const rowLevel = Array.from({ length: ROWS }, (_, row) => options.rowLevel?.[row] ?? LEVEL_REST);
+  const cellLevel = Array.from({ length: ROWS }, () => Array<number | null>(length).fill(null));
   const { swing, key, scale, chord } = options.feel ?? LEGACY_FEEL;
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [] };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [] };
 }
 
 export function createDefaultPattern(): PatternSnapshot {
@@ -135,11 +144,12 @@ export function createDefaultState(): AppState {
   };
 }
 
-/** Fresh tiles + tempo for a shuffle, keeping row voices and held layers. */
+/** Fresh tiles + tempo for a shuffle, keeping row voices, their volumes and held layers. */
 export function patternFromShuffle(base: PatternSnapshot, stepsByRow: number[][], bpm: number): PatternSnapshot {
   return patternFromSteps(stepsByRow, bpm, {
     instruments: base.rowInstruments,
     muted: base.rowMuted.map(() => false),
+    rowLevel: base.rowLevel,
     bars: barsIn(base),
     feel: base,
     lanes: base.lanes,
@@ -151,7 +161,21 @@ export function withTile(pattern: PatternSnapshot, row: number, step: number, va
   return {
     ...pattern,
     tiles: pattern.tiles.map((cells, r) => (r === row ? cells.map((cell, s) => (s === step ? value : cell)) : cells)),
+    // A tile put back later starts at normal volume, not at one you set and forgot.
+    cellLevel: value ? pattern.cellLevel : withCellLevel(pattern, row, step, LEVEL_REST).cellLevel,
   };
+}
+
+export function withCellLevel(pattern: PatternSnapshot, row: number, step: number, level: number): PatternSnapshot {
+  const next = coerceLevel(level);
+  if ((pattern.cellLevel[row][step] ?? LEVEL_REST) === next) return pattern;
+  const value = next === LEVEL_REST ? null : next;
+  return { ...pattern, cellLevel: pattern.cellLevel.map((cells, r) => (r === row ? cells.map((cell, s) => (s === step ? value : cell)) : cells)) };
+}
+
+export function withRowLevel(pattern: PatternSnapshot, row: number, level: number): PatternSnapshot {
+  const next = coerceLevel(level);
+  return pattern.rowLevel[row] === next ? pattern : { ...pattern, rowLevel: pattern.rowLevel.map((value, r) => (r === row ? next : value)) };
 }
 
 export function countActiveTiles(tiles: boolean[][]): number {
@@ -212,6 +236,17 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const rawMuted = Array.isArray(candidate.rowMuted) ? candidate.rowMuted : [];
   const rowMuted = Array.from({ length: ROWS }, (_, row) => rawMuted[row] === true);
 
+  const rawRowLevel = Array.isArray(candidate.rowLevel) ? candidate.rowLevel : [];
+  const rowLevel = Array.from({ length: ROWS }, (_, row) => coerceLevel(rawRowLevel[row]));
+  const rawCellLevel = Array.isArray(candidate.cellLevel) ? candidate.cellLevel : [];
+  const cellLevel = Array.from({ length: ROWS }, (_, row) => {
+    const rawRow = Array.isArray(rawCellLevel[row]) ? rawCellLevel[row] : [];
+    return Array.from({ length }, (_, step) => {
+      const value = coerceLevel(rawRow[step]);
+      return value === LEVEL_REST ? null : value;
+    });
+  });
+
   const bpm = isFiniteNumber(candidate.bpm) ? clampBpm(candidate.bpm) : DEFAULT_BPM;
 
   const swing = isFiniteNumber(candidate.swing) ? clampSwing(candidate.swing) : LEGACY_FEEL.swing;
@@ -219,7 +254,7 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const scale = isScaleId(candidate.scale) ? candidate.scale : LEGACY_FEEL.scale;
   const chord = isChordMode(candidate.chord) ? candidate.chord : LEGACY_FEEL.chord;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length) };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length) };
 }
 
 export function coerceAppState(raw: unknown): AppState | null {
@@ -255,8 +290,9 @@ export function saveStoredState(state: AppState): void {
 /* Share links — compact binary payload encoded as base64url in #p=   */
 /* ------------------------------------------------------------------ */
 
-export const SHARE_VERSION = 4;
-/** Version 3 had no layers. Version 2 also had one bar and no feel settings. Links made with either must keep opening. */
+export const SHARE_VERSION = 5;
+/** Version 4 had no volumes, and layers sat on the grid. Version 3 had no layers. Version 2 also had one bar and no feel settings. Links made with any of them must keep opening. */
+const GRID_LANES_VERSION = 4;
 const NO_LANES_VERSION = 3;
 const LEGACY_SHARE_VERSION = 2;
 
@@ -288,6 +324,8 @@ function fromBase64Url(token: string): Uint8Array | null {
   }
 }
 
+const isLevel = (value: number) => value >= 0 && value <= LEVEL_MAX;
+
 function instrumentIndex(kind: InstrumentKind): number {
   const index = INSTRUMENTS.findIndex((instrument) => instrument.kind === kind);
   return index >= 0 ? index : 0;
@@ -304,6 +342,7 @@ export function encodeShare(snapshot: PatternSnapshot): string {
     Math.max(0, CHORD_MODES.findIndex((mode) => mode.id === snapshot.chord)),
     barsIn(snapshot),
   ];
+  const word = (value: number) => bytes.push(value & 0xff, value >> 8);
   snapshot.rowPitch.forEach((value) => bytes.push(clamp(Math.round(value), -PITCH_RANGE, PITCH_RANGE) + 12));
 
   for (let row = 0; row < ROWS; row++) {
@@ -331,14 +370,24 @@ export function encodeShare(snapshot: PatternSnapshot): string {
       }
     }
   }
-  bytes.push(overrides.length & 0xff, overrides.length >> 8);
+  word(overrides.length);
   overrides.forEach(([row, step, encoded]) => bytes.push(row, step, encoded));
 
   bytes.push(snapshot.lanes.length);
   snapshot.lanes.forEach((lane, index) => {
-    bytes.push(index, instrumentIndex(lane.kind), lane.pitch + 12, lane.muted ? 1 : 0, lane.notes.length);
-    lane.notes.forEach((note) => bytes.push(note.start, note.length, note.offset + 12));
+    bytes.push(index, instrumentIndex(lane.kind), lane.pitch + 12, lane.muted ? 1 : 0, levelOf(lane));
+    word(lane.notes.length);
+    lane.notes.forEach((note) => {
+      word(note.start / FINE);
+      word(note.length / FINE);
+      bytes.push(note.offset + 12, levelOf(note));
+    });
   });
+
+  bytes.push(...snapshot.rowLevel);
+  const levels = snapshot.cellLevel.flatMap((cells, row) => cells.flatMap((level, step) => (level === null ? [] : [[row, step, level]])));
+  word(levels.length);
+  levels.forEach((entry) => bytes.push(...entry));
   return toBase64Url(new Uint8Array(bytes));
 }
 
@@ -346,11 +395,13 @@ export function decodeShare(token: string): PatternSnapshot | null {
   const bytes = fromBase64Url(token);
   if (!bytes || bytes.length < 2) return null;
   const version = bytes[0];
-  if (version !== SHARE_VERSION && version !== NO_LANES_VERSION && version !== LEGACY_SHARE_VERSION) return null;
+  if (version !== SHARE_VERSION && version !== GRID_LANES_VERSION && version !== NO_LANES_VERSION && version !== LEGACY_SHARE_VERSION) return null;
 
   // Reads past the end return -1, which every check below rejects.
   let cursor = 1;
   const next = () => (cursor < bytes.length ? bytes[cursor++] : -1);
+  const word = () => next() | (next() << 8);
+  const levelled = version === SHARE_VERSION;
 
   const bpm = clamp(next(), BPM_MIN, BPM_MAX);
   let bars = 1;
@@ -402,7 +453,7 @@ export function decodeShare(token: string): PatternSnapshot | null {
   }
 
   const lanes: Lane[] = [];
-  if (version === SHARE_VERSION) {
+  if (levelled || version === GRID_LANES_VERSION) {
     const count = next();
     if (count < 0 || count > LANES) return null;
     for (let i = 0; i < count; i++) {
@@ -410,24 +461,42 @@ export function decodeShare(token: string): PatternSnapshot | null {
       const kind = INSTRUMENTS[next()]?.kind;
       const pitch = next() - 12;
       const muted = next();
-      const notes = next();
-      if (index < 0 || index >= LANES || !kind || Math.abs(pitch) > PITCH_RANGE || muted < 0 || muted > 1 || notes < 0) return null;
-      let lane: Lane = { kind, pitch, muted: muted === 1, notes: [] };
+      const level = levelled ? next() : LEVEL_REST;
+      const notes = levelled ? word() : next();
+      if (index < 0 || index >= LANES || !kind || Math.abs(pitch) > PITCH_RANGE || muted < 0 || muted > 1 || !isLevel(level) || notes < 0) return null;
+      let lane: Lane = withLevel<Lane>({ kind, pitch, muted: muted === 1, notes: [] }, level);
       for (let n = 0; n < notes; n++) {
-        const start = next();
-        const span = next();
+        const start = levelled ? word() * FINE : next();
+        const span = levelled ? word() * FINE : next();
         const offset = next() - 12;
-        if (start < 0 || span < 1 || start + span > length || Math.abs(offset) > PITCH_RANGE) return null;
+        const noteLevel = levelled ? next() : LEVEL_REST;
+        if (start < 0 || span < SHORTEST || !isLevel(noteLevel) || start + span > length || Math.abs(offset) > PITCH_RANGE) return null;
         const added = addNote(lane, start, span, length);
         if (added === lane) return null;
-        lane = tuneNote(added, start, offset);
+        lane = levelNote(tuneNote(added, start, offset), start, noteLevel);
       }
       lanes.push(lane);
     }
   }
+
+  const rowLevel = Array<number>(ROWS).fill(LEVEL_REST);
+  const cellLevel = Array.from({ length: ROWS }, () => Array<number | null>(length).fill(null));
+  if (levelled) {
+    for (let row = 0; row < ROWS; row++) rowLevel[row] = next();
+    if (!rowLevel.every(isLevel)) return null;
+    const count = word();
+    if (count < 0 || count > ROWS * length) return null;
+    for (let i = 0; i < count; i++) {
+      const row = next();
+      const step = next();
+      const level = next();
+      if (row < 0 || row >= ROWS || step < 0 || step >= length || !isLevel(level)) return null;
+      cellLevel[row][step] = level === LEVEL_REST ? null : level;
+    }
+  }
   if (cursor !== bytes.length) return null;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, ...feel, lanes };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm, ...feel, lanes };
 }
 
 export function shareTokenFromHash(hash: string): string | null {

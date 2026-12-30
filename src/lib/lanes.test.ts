@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { LanePlayer } from '../audio/lanePlayer';
 import type { AudioEngine } from '../audio/engine';
-import { addNote, coerceLanes, homePitch, lengthLabel, moveNote, newLane, resizeLane, shuffleLanes, stretchEnd, stretchStart, suggestKind, type Lane } from './lanes';
+import { addNote, coerceLanes, homePitch, lengthLabel, levelNote, moveNote, newLane, resizeLane, shuffleLanes, stretchEnd, stretchStart, suggestKind, toFine, tuneNote, type Lane } from './lanes';
 import { getInstrument } from '../data/instruments';
-import { cueLaneNote, laneNote, layersHaveSound, resolveKind } from './layers';
+import { cueLaneChanges, laneChanges, layersHaveSound, resolveKind } from './layers';
 import { PADS, recordPad, rowForPad, spreadPads } from './pads';
 import { createDefaultPattern, patternFromSteps, withBars } from './state';
 
@@ -18,7 +18,7 @@ describe('held notes', () => {
     expect(addNote(lane, 9, 1, 16)).toBe(lane);
     expect(spans(stretchEnd(lane, 8, 99, 16))).toEqual([[2, 6], [8, 8]]);
     expect(spans(stretchEnd(lane, 2, 99, 16))).toEqual([[2, 6], [8, 4]]);
-    expect(spans(stretchEnd(lane, 2, 0, 16))).toEqual([[2, 1], [8, 4]]);
+    expect(spans(stretchEnd(lane, 2, 0, 16))).toEqual([[2, 0.25], [8, 4]]);
     expect(stretchStart(lane, 8, 0, 16)[1]).toBe(8);
     expect(spans(stretchStart(lane, 2, -5, 16)[0])).toEqual([[0, 8], [8, 4]]);
     expect(moveNote(lane, 2, 14, 16)[1]).toBe(2);
@@ -31,6 +31,20 @@ describe('held notes', () => {
     expect(spans(grown.lanes[0])).toEqual([[12, 4], [28, 4]]);
     expect(spans(withBars(grown, 1).lanes[0])).toEqual([[12, 4]]);
     expect(spans(resizeLane(addNote(empty(), 10, 20, 32), 32, 16))).toEqual([[10, 6]]);
+  });
+
+  it('go wherever they are put, to a few thousandths of a second', () => {
+    let lane = addNote(empty(), toFine(2.3), 3, 16);
+    const [start] = spans(lane)[0];
+    expect(start).toBeCloseTo(2.3, 1);
+    lane = stretchEnd(lane, start, 7.777, 16);
+    expect(start + spans(lane)[0][1]).toBeCloseTo(7.777, 1);
+    const [moved, at] = moveNote(lane, start, 5.111, 16);
+    expect(at).toBeCloseTo(5.111, 1);
+    // Positions stay exact, because notes are found by them.
+    expect(moved.notes[0].start * 32 % 1).toBe(0);
+    expect(tuneNote(moved, at, 4).notes[0].offset).toBe(4);
+    expect(lengthLabel(5.5)).toBe('1.38 beats');
   });
 
   it('repair damaged saves', () => {
@@ -82,7 +96,7 @@ describe('playing layers', () => {
     const engine = {
       startHeld: (kind: string, offset: number, when: number) => {
         log.push(`start ${kind} ${offset} @${when}`);
-        return { stop: (at?: number) => log.push(`stop @${at ?? 'now'}`) };
+        return { stop: (at?: number) => log.push(`stop @${at ?? 'now'}`), level: (gain: number, at?: number) => log.push(`level ${gain} @${at}`) };
       },
     } as unknown as AudioEngine;
     return { log, player: new LanePlayer(engine, 'live') };
@@ -91,24 +105,42 @@ describe('playing layers', () => {
   it('starts a note once and stops it where it ends', () => {
     const pattern = withLane(addNote({ ...empty(), pitch: 0 }, 2, 3, 16));
     const { log, player } = listen();
-    for (let step = 0; step < 16; step++) player.sync((lane) => laneNote(pattern, lane, step), step);
+    for (let step = 0; step < 16; step++) player.sync((lane) => laneChanges(pattern, lane, step), (at) => step + at);
     expect(log).toEqual(['start pad 0 @2', 'stop @5']);
   });
 
   it('keeps a note that fills the loop going without a gap', () => {
     const pattern = withLane(addNote({ ...empty(), pitch: 0 }, 0, 16, 16));
     const { log, player } = listen();
-    for (let step = 0; step < 48; step++) player.sync((lane) => laneNote(pattern, lane, step), step);
+    for (let step = 0; step < 48; step++) player.sync((lane) => laneChanges(pattern, lane, step), (at) => step + at);
     expect(log).toEqual(['start pad 0 @0']);
   });
 
   it('joins a note halfway, follows retuning, and stops on mute', () => {
     const lane = addNote({ ...empty(), pitch: 0 }, 0, 8, 16);
     const { log, player } = listen();
-    player.sync((index) => laneNote(withLane(lane), index, 5), 5);
-    player.sync((index) => laneNote(withLane({ ...lane, pitch: 2 }), index, 6), 6);
-    player.sync((index) => laneNote(withLane({ ...lane, pitch: 2, muted: true }), index, 7), 7);
+    player.sync((index) => laneChanges(withLane(lane), index, 5), (at) => 5 + at);
+    player.sync((index) => laneChanges(withLane({ ...lane, pitch: 2 }), index, 6), (at) => 6 + at);
+    player.sync((index) => laneChanges(withLane({ ...lane, pitch: 2, muted: true }), index, 7), (at) => 7 + at);
     expect(log).toEqual(['start pad 0 @5', 'stop @6', 'start pad 2 @6', 'stop @7']);
+  });
+
+  it('starts and stops between steps, as often as it needs to', () => {
+    let lane = addNote({ ...empty(), pitch: 0 }, 1.25, 2.5, 16);
+    lane = addNote(lane, 4.125, 0.25, 16);
+    lane = addNote(lane, 4.375, 0.5, 16);
+    const { log, player } = listen();
+    for (let step = 0; step < 16; step++) player.sync((index) => laneChanges(withLane(lane), index, step), (at) => step + at);
+    expect(log).toEqual(['start pad 0 @1.25', 'stop @3.75', 'start pad 0 @4.125', 'stop @4.375', 'start pad 0 @4.375', 'stop @4.875']);
+  });
+
+  it('changes volume without starting the note again', () => {
+    const lane = addNote({ ...empty(), pitch: 0 }, 0, 8, 16);
+    const { log, player } = listen();
+    player.sync((index) => laneChanges(withLane(lane), index, 1), (at) => 1 + at);
+    player.sync((index) => laneChanges(withLane(levelNote(lane, 0, 200)), index, 2), (at) => 2 + at);
+    player.sync((index) => laneChanges(withLane({ ...levelNote(lane, 0, 200), level: 50 }), index, 3), (at) => 3 + at);
+    expect(log).toEqual(['start pad 0 @1', 'level 4 @2', 'level 1 @3']);
   });
 
   it('count as sound, and solo in the headphones even when muted', () => {
@@ -116,8 +148,8 @@ describe('playing layers', () => {
     const live = patternFromSteps([], 100);
     expect(layersHaveSound({ live: withLane(addNote(empty(), 0, 4, 16)), cue: null, soloRow: null })).toBe(true);
     expect(layersHaveSound({ live, cue, soloRow: null })).toBe(false);
-    expect(cueLaneNote({ live, cue, soloRow: null, soloLane: 0 }, 0, 1)?.kind).toBe('pad');
-    expect(cueLaneNote({ live, cue, soloRow: 2 }, 0, 1)).toBeNull();
+    expect(cueLaneChanges({ live, cue, soloRow: null, soloLane: 0 }, 0, 1)[0].note?.kind).toBe('pad');
+    expect(cueLaneChanges({ live, cue, soloRow: 2 }, 0, 1)).toEqual([{ at: 0, note: null }]);
   });
 });
 
@@ -128,7 +160,8 @@ describe('pads', () => {
     expect([hit.tiles[0][6], hit.cellPitch[0][6]]).toEqual([true, 5]);
     expect(rowForPad(pattern, { kind: 'bells', offset: 0 }, 0)).toBeNull();
     const roomy = { ...pattern, tiles: pattern.tiles.map((cells, row) => (row === 4 ? cells.map(() => false) : cells)) };
-    const taken = recordPad(roomy, { kind: 'bells', offset: -3 }, 9);
+    const taken = recordPad(roomy, { kind: 'bells', offset: -3, level: 150 }, 9);
+    expect(taken.cellLevel[4][9]).toBe(150);
     expect([taken.rowInstruments[4], taken.tiles[4][9], taken.cellPitch[4][9]]).toEqual(['bells', true, -3]);
   });
 

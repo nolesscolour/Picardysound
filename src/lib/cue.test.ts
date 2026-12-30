@@ -103,14 +103,14 @@ describe('key, scale and chords', () => {
   });
 
   it('builds the stab from the scale: C in A minor is C major seventh', () => {
-    expect(resolveNote(at({}), 5, 0)).toEqual({ offset: 0, chord: [0, 4, 7, 11] });
+    expect(resolveNote(at({}), 5, 0)).toMatchObject({ offset: 0, chord: [0, 4, 7, 11] });
     expect(resolveNote(at({ scale: 'free' }), 5, 0).chord).toEqual([0, 3, 7, 10]);
   });
 
   it('Picardy resolves only the last stab, to the major chord on the home note', () => {
     const pattern = at({ chord: 'picardy' });
     expect(resolveNote(pattern, 5, 0).chord).toEqual([0, 4, 7, 11]);
-    expect(resolveNote(pattern, 5, 8)).toEqual({ offset: -3, chord: [0, 4, 7, 12] });
+    expect(resolveNote(pattern, 5, 8)).toMatchObject({ offset: -3, chord: [0, 4, 7, 12] });
   });
 
   it('a nudge always lands on a different note, or stops at the end', () => {

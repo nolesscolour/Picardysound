@@ -41,6 +41,8 @@ interface Sink {
 
 /** A note that sounds until it is told to stop. */
 export interface HeldVoice {
+  /** Change its volume while it sounds. */
+  level: (gain: number, at?: number) => void;
   stop: (at?: number) => void;
 }
 
@@ -540,9 +542,9 @@ export class AudioEngine {
   }
 
   /** Audition a voice immediately. Returns true if a note was actually scheduled. */
-  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9, bus: Bus = 'live', chord?: number[]): boolean {
+  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9, bus: Bus = 'live', chord?: number[], gain = 1): boolean {
     if (!this.ctx || this.ctx.state !== 'running' || !this.isAudible(bus)) return false;
-    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity, bus, chord);
+    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity, bus, chord, gain);
     return true;
   }
 
@@ -554,13 +556,14 @@ export class AudioEngine {
    * Same voices as the tiles, but they sustain. Works while the room is muted,
    * so unmuting halfway through a long note brings it in.
    */
-  startHeld(kind: InstrumentKind, offset: number, when: number, velocity = 0.85, bus: Bus = 'live', chord?: number[]): HeldVoice | null {
+  startHeld(kind: InstrumentKind, offset: number, when: number, velocity = 0.85, bus: Bus = 'live', chord?: number[], gain = 1): HeldVoice | null {
     const track = (bus === 'live' ? this.live : this.cue)?.tracks.get(kind);
     if (!this.ctx || !track || (bus === 'cue' && !this.cueAudible)) return null;
     const ctx = this.ctx;
     const start = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);
     const out = ctx.createGain();
-    out.gain.value = heldLevel(kind);
+    let level = heldLevel(kind) * gain;
+    out.gain.value = level;
     out.connect(track.input);
     const sources: AudioScheduledSourceNode[] = [];
     this.holding = sources;
@@ -572,11 +575,16 @@ export class AudioEngine {
     const release = getInstrument(kind).sustainSteps >= 3 ? 0.12 : 0.04;
     let stopped = false;
     return {
+      level: (next, at = 0) => {
+        if (stopped) return;
+        level = heldLevel(kind) * next;
+        out.gain.setTargetAtTime(level, Math.max(at, ctx.currentTime), 0.015);
+      },
       stop: (at = 0) => {
         if (stopped) return;
         stopped = true;
         const end = Math.max(at, ctx.currentTime, start);
-        out.gain.setValueAtTime(heldLevel(kind), end);
+        out.gain.setValueAtTime(level, end);
         out.gain.setTargetAtTime(0, end, release);
         sources.forEach((source) => source.stop(end + release * 7));
       },
@@ -591,15 +599,16 @@ export class AudioEngine {
     velocity = 1,
     bus: Bus = 'live',
     chord?: number[],
+    gain = 1,
   ): void {
-    if (!this.ctx || !this.isAudible(bus)) return;
+    if (!this.ctx || gain <= 0 || !this.isAudible(bus)) return;
     const inst = getInstrument(kind);
     const track = (bus === 'live' ? this.live : this.cue)?.tracks.get(inst.kind);
     if (!track) return;
     const ctx = this.ctx;
     const t = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);
     const out = ctx.createGain();
-    out.gain.value = 1;
+    out.gain.value = gain;
     out.connect(track.input);
 
     if (isRecKind(kind)) {

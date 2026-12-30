@@ -2,6 +2,7 @@ import { PITCH_RANGE, getInstrument, isInstrumentKind, type InstrumentKind } fro
 import { clamp } from '../audio/theory';
 import type { ScaleId } from '../audio/harmony';
 import { nextHeard, resolveKind } from './layers';
+import { LEVEL_REST, coerceLevel, withLevel } from './level';
 import type { PatternSnapshot } from './state';
 
 export const PADS = 16;
@@ -10,6 +11,8 @@ const PADS_KEY = 'picardy-pads-v1';
 export interface Pad {
   kind: InstrumentKind;
   offset: number;
+  /** Percent. Missing means 100. */
+  level?: number;
 }
 
 /** Physical keys for pads 1 to 16. Pad 1 is bottom left, as on hardware. */
@@ -61,7 +64,11 @@ export function nextPadOffset(feel: Pick<PatternSnapshot, 'key' | 'scale' | 'cho
 }
 
 /** One sound across all sixteen pads, climbing through the scale, so any order you play is in tune. */
-export function spreadPads(kind: InstrumentKind, feel: Pick<PatternSnapshot, 'key' | 'scale' | 'chord'>): Pad[] {
+export function spreadPads(kind: InstrumentKind, feel: Pick<PatternSnapshot, 'key' | 'scale' | 'chord'>, level = LEVEL_REST): Pad[] {
+  return spreadNotes(kind, feel).map((pad) => withLevel(pad, level));
+}
+
+function spreadNotes(kind: InstrumentKind, feel: Pick<PatternSnapshot, 'key' | 'scale' | 'chord'>): Pad[] {
   const inst = getInstrument(kind);
   const scale: ScaleId = feel.scale === 'free' ? 'minor' : feel.scale;
   if (!inst.pitched || kind === 'kick') {
@@ -102,6 +109,8 @@ export function recordPad(pattern: PatternSnapshot, pad: Pad, step: number): Pat
     cellPitch: pattern.cellPitch.map((cells, r) =>
       r === row ? cells.map((cell, s) => (s === step ? tilePitch || null : takeover ? null : cell)) : cells,
     ),
+    rowLevel: takeover ? set(pattern.rowLevel, LEVEL_REST) : pattern.rowLevel,
+    cellLevel: pattern.cellLevel.map((cells, r) => (r === row ? cells.map((cell, s) => (s === step ? (pad.level ?? null) : takeover ? null : cell)) : cells)),
   };
 }
 
@@ -110,7 +119,7 @@ export function coercePads(raw: unknown): Pad[] | null {
   if (!Array.isArray(raw) || raw.length !== PADS) return null;
   const pads = (raw as (Partial<Pad> | null)[]).map((pad, index) =>
     pad && isInstrumentKind(pad.kind) && Number.isFinite(pad.offset)
-      ? { kind: pad.kind, offset: Math.round(clamp(pad.offset!, -PITCH_RANGE, PITCH_RANGE)) }
+      ? withLevel<Pad>({ kind: pad.kind, offset: Math.round(clamp(pad.offset!, -PITCH_RANGE, PITCH_RANGE)) }, coerceLevel(pad.level))
       : KITS[0].pads[index],
   );
   return KITS.find((kit) => JSON.stringify(kit.pads) === JSON.stringify(pads))?.pads ?? pads;

@@ -1,6 +1,6 @@
 import { clamp } from '../audio/theory';
 import { PITCH_RANGE, getInstrument, noteFor, type InstrumentKind } from '../data/instruments';
-import { LANES, addNote, freeSpan, homePitch, tuneNote, type Lane } from './lanes';
+import { LANES, SHORTEST, addNote, freeSpan, homePitch, toFine, tuneNote, type Lane } from './lanes';
 import { resolveKind, type Feel } from './layers';
 import { stepsIn, type PatternSnapshot } from './state';
 
@@ -45,8 +45,16 @@ export function offsetForMidi(kind: InstrumentKind, key: number, midi: number): 
 const overlaps = (lane: Lane, start: number, length: number) =>
   lane.notes.some((note) => note.start < start + length && note.start + note.length > start);
 
+/** Playing smoothly from one key to the next overlaps them a little, in steps. That is a melody, not a chord. */
+const SMOOTH = 0.75;
+
 function place(lanes: Lane[], index: number, start: number, length: number, offset: number, loop: number): Lane[] {
   const { kind } = lanes[index];
+  const last = lanes[index].notes.find((note) => note.start < start && note.start + note.length > start);
+  if (last && last.start + last.length - start < SMOOTH && start - last.start >= SHORTEST && lanes[index].pitch + last.offset !== offset) {
+    const trimmed = lanes[index].notes.map((note) => (note === last ? { ...note, length: start - note.start } : note));
+    lanes = lanes.map((lane, i) => (i === index ? { ...lane, notes: trimmed } : lane));
+  }
   const order = [index, ...lanes.map((_, i) => i).filter((i) => i !== index && lanes[i].kind === kind && !lanes[i].muted)];
   const reaches = order.filter((i) => Math.abs(offset - lanes[i].pitch) <= PITCH_RANGE);
   // Playing over the same note again lengthens it instead of stacking a copy.
@@ -81,11 +89,11 @@ function place(lanes: Lane[], index: number, start: number, length: number, offs
 export function recordHeld(pattern: PatternSnapshot, index: number, start: number, length: number, offset: number): PatternSnapshot {
   if (!pattern.lanes[index]) return pattern;
   const loop = stepsIn(pattern);
-  const from = start % loop;
-  const total = Math.max(1, Math.min(length, loop));
+  const from = Math.min(toFine(start % loop), loop - SHORTEST);
+  const total = Math.max(SHORTEST, Math.min(toFine(length), loop));
   const first = Math.min(total, loop - from);
   let lanes = place(pattern.lanes, index, from, first, offset, loop);
   // Held across the end of the loop: the rest belongs at the top.
-  if (total > first) lanes = place(lanes, index, 0, total - first, offset, loop);
+  if (total - first >= SHORTEST) lanes = place(lanes, index, 0, total - first, offset, loop);
   return { ...pattern, lanes };
 }

@@ -61,6 +61,7 @@ No linter is configured. `npm run build` is the type-check gate.
 ## Smooth playback
 
 - The playhead lives in `lib/heads.ts`, outside React. `Board` and `LanesView` paint it with `data-now` and transforms; only two small parts of `LoopScreen` redraw per step. Never put the playhead in React state.
+- Styles on `[data-now]` may change paint only (colour, shadow, z-index). `position` or size there costs a full layout every step.
 - Handlers passed to memoised rows must keep their identity: use `useEvent`.
 - Baseline at 6x CPU slowdown, 1440x900: about 200 ms of main thread per second and no dropped frames. The version before this used 428 ms.
 

@@ -5,12 +5,14 @@ interface HoldKeyProps {
   /** When set, one press turns it on and the next turns it off. */
   latch: boolean;
   disabled?: boolean;
+  /** Keyboard key to show in the corner. */
+  hint?: string;
   onChange: (on: boolean) => void;
   children: ReactNode;
 }
 
 /** Works while held, by finger, mouse or keyboard. */
-export function HoldKey({ on, latch, disabled, onChange, children }: HoldKeyProps) {
+export function HoldKey({ on, latch, disabled, hint, onChange, children }: HoldKeyProps) {
   const press = () => onChange(latch ? !on : true);
   const release = () => {
     if (!latch) onChange(false);
@@ -43,7 +45,8 @@ export function HoldKey({ on, latch, disabled, onChange, children }: HoldKeyProp
       }}
       onBlur={release}
     >
-      {children}
+      <span>{children}</span>
+      {hint && <kbd aria-hidden="true">{hint}</kbd>}
     </button>
   );
 }

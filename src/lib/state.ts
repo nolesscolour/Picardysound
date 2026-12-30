@@ -10,6 +10,7 @@ import {
   isInstrumentKind,
   type InstrumentKind,
 } from '../data/instruments';
+import { LANES, addNote, coerceLanes, createLanes, isDefaultLane, resizeLane, tuneNote, type Lane } from './lanes';
 
 export const STORAGE_KEY = 'picardy-state-v3';
 /** Loops saved before the rename. Read once, never written. */
@@ -50,6 +51,8 @@ export interface PatternSnapshot {
   key: number;
   scale: ScaleId;
   chord: ChordMode;
+  /** Held notes that play under the tiles. */
+  lanes: Lane[];
 }
 
 /** Settings older loops never had, chosen so they sound exactly as they did. */
@@ -67,7 +70,12 @@ export function barsIn(pattern: Pick<PatternSnapshot, 'tiles'>): number {
 export function withBars(pattern: PatternSnapshot, bars: number): PatternSnapshot {
   const from = stepsIn(pattern);
   const resize = <T>(cells: T[]) => Array.from({ length: bars * STEPS }, (_, step) => cells[step % from]);
-  return { ...pattern, tiles: pattern.tiles.map(resize), cellPitch: pattern.cellPitch.map(resize) };
+  return {
+    ...pattern,
+    tiles: pattern.tiles.map(resize),
+    cellPitch: pattern.cellPitch.map(resize),
+    lanes: pattern.lanes.map((lane) => resizeLane(lane, from, bars * STEPS)),
+  };
 }
 
 export interface AppState extends PatternSnapshot {
@@ -94,6 +102,7 @@ export interface PatternOptions {
   cellPitch?: (number | null)[][];
   bars?: number;
   feel?: Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>;
+  lanes?: Lane[];
 }
 
 export function patternFromSteps(stepsByRow: number[][], bpm: number, options: PatternOptions = {}): PatternSnapshot {
@@ -111,7 +120,7 @@ export function patternFromSteps(stepsByRow: number[][], bpm: number, options: P
     Array.from({ length }, (_, step) => options.cellPitch?.[row]?.[step] ?? null),
   );
   const { swing, key, scale, chord } = options.feel ?? LEGACY_FEEL;
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm: clampBpm(bpm), swing, key, scale, chord };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? createLanes() };
 }
 
 export function createDefaultPattern(): PatternSnapshot {
@@ -126,24 +135,22 @@ export function createDefaultState(): AppState {
   };
 }
 
-/** Fresh tiles + tempo for a shuffle, keeping the row voices the player picked. */
+/** Fresh tiles + tempo for a shuffle, keeping row voices and held layers. */
 export function patternFromShuffle(base: PatternSnapshot, stepsByRow: number[][], bpm: number): PatternSnapshot {
   return patternFromSteps(stepsByRow, bpm, {
     instruments: base.rowInstruments,
     muted: base.rowMuted.map(() => false),
     bars: barsIn(base),
     feel: base,
+    lanes: base.lanes,
   });
 }
 
-export function clonePattern(snapshot: PatternSnapshot): PatternSnapshot {
+export function withTile(pattern: PatternSnapshot, row: number, step: number, value: boolean): PatternSnapshot {
+  if (pattern.tiles[row][step] === value) return pattern;
   return {
-    ...snapshot,
-    tiles: snapshot.tiles.map((row) => [...row]),
-    rowPitch: [...snapshot.rowPitch],
-    cellPitch: snapshot.cellPitch.map((row) => [...row]),
-    rowInstruments: [...snapshot.rowInstruments],
-    rowMuted: [...snapshot.rowMuted],
+    ...pattern,
+    tiles: pattern.tiles.map((cells, r) => (r === row ? cells.map((cell, s) => (s === step ? value : cell)) : cells)),
   };
 }
 
@@ -212,7 +219,7 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const scale = isScaleId(candidate.scale) ? candidate.scale : LEGACY_FEEL.scale;
   const chord = isChordMode(candidate.chord) ? candidate.chord : LEGACY_FEEL.chord;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, swing, key, scale, chord };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length) };
 }
 
 export function coerceAppState(raw: unknown): AppState | null {
@@ -248,8 +255,9 @@ export function saveStoredState(state: AppState): void {
 /* Share links — compact binary payload encoded as base64url in #p=   */
 /* ------------------------------------------------------------------ */
 
-export const SHARE_VERSION = 3;
-/** Version 2 had one bar and no feel settings. Links made with it must keep opening. */
+export const SHARE_VERSION = 4;
+/** Version 3 had no layers. Version 2 also had one bar and no feel settings. Links made with either must keep opening. */
+const NO_LANES_VERSION = 3;
 const LEGACY_SHARE_VERSION = 2;
 
 /** Bytes before the tile overrides, for a loop of `bars` bars. */
@@ -325,6 +333,14 @@ export function encodeShare(snapshot: PatternSnapshot): string {
   }
   bytes.push(overrides.length & 0xff, overrides.length >> 8);
   overrides.forEach(([row, step, encoded]) => bytes.push(row, step, encoded));
+
+  // Untouched layers are left out, so links stay short until you use them.
+  const lanes = snapshot.lanes.map((lane, index) => ({ lane, index })).filter(({ lane, index }) => !isDefaultLane(lane, index));
+  bytes.push(lanes.length);
+  lanes.forEach(({ lane, index }) => {
+    bytes.push(index, instrumentIndex(lane.kind), lane.pitch + 12, lane.muted ? 1 : 0, lane.notes.length);
+    lane.notes.forEach((note) => bytes.push(note.start, note.length, note.offset + 12));
+  });
   return toBase64Url(new Uint8Array(bytes));
 }
 
@@ -332,7 +348,7 @@ export function decodeShare(token: string): PatternSnapshot | null {
   const bytes = fromBase64Url(token);
   if (!bytes || bytes.length < 2) return null;
   const version = bytes[0];
-  if (version !== SHARE_VERSION && version !== LEGACY_SHARE_VERSION) return null;
+  if (version !== SHARE_VERSION && version !== NO_LANES_VERSION && version !== LEGACY_SHARE_VERSION) return null;
 
   // Reads past the end return -1, which every check below rejects.
   let cursor = 1;
@@ -341,7 +357,8 @@ export function decodeShare(token: string): PatternSnapshot | null {
   const bpm = clamp(next(), BPM_MIN, BPM_MAX);
   let bars = 1;
   let feel: Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'> = { ...LEGACY_FEEL };
-  if (version === SHARE_VERSION) {
+  const wideCount = version !== LEGACY_SHARE_VERSION;
+  if (wideCount) {
     const swing = clampSwing(next());
     const key = next();
     const scale = SCALES[next()];
@@ -351,7 +368,6 @@ export function decodeShare(token: string): PatternSnapshot | null {
     feel = { swing, key, scale: scale.id, chord: chord.id };
   }
   const length = bars * STEPS;
-  const wideCount = version === SHARE_VERSION;
   const header = wideCount ? shareHeaderBytes(bars) : 2 + ROWS * 4 + 3;
   if (bytes.length < header) return null;
 
@@ -375,7 +391,7 @@ export function decodeShare(token: string): PatternSnapshot | null {
 
   const overrideCount = wideCount ? next() | (next() << 8) : next();
   if (overrideCount > ROWS * length) return null;
-  if (bytes.length !== header + overrideCount * 3) return null;
+  if (bytes.length < header + overrideCount * 3) return null;
 
   const cellPitch: (number | null)[][] = Array.from({ length: ROWS }, () => Array<number | null>(length).fill(null));
   for (let i = 0; i < overrideCount; i++) {
@@ -387,7 +403,33 @@ export function decodeShare(token: string): PatternSnapshot | null {
     cellPitch[row][step] = offset === 0 ? null : offset;
   }
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, ...feel };
+  const lanes = createLanes();
+  if (version === SHARE_VERSION) {
+    const count = next();
+    if (count < 0 || count > LANES) return null;
+    for (let i = 0; i < count; i++) {
+      const index = next();
+      const kind = INSTRUMENTS[next()]?.kind;
+      const pitch = next() - 12;
+      const muted = next();
+      const notes = next();
+      if (index < 0 || index >= LANES || !kind || Math.abs(pitch) > PITCH_RANGE || muted < 0 || muted > 1 || notes < 0) return null;
+      let lane: Lane = { kind, pitch, muted: muted === 1, notes: [] };
+      for (let n = 0; n < notes; n++) {
+        const start = next();
+        const span = next();
+        const offset = next() - 12;
+        if (start < 0 || span < 1 || start + span > length || Math.abs(offset) > PITCH_RANGE) return null;
+        const added = addNote(lane, start, span, length);
+        if (added === lane) return null;
+        lane = tuneNote(added, start, offset);
+      }
+      lanes[index] = lane;
+    }
+  }
+  if (cursor !== bytes.length) return null;
+
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm, ...feel, lanes };
 }
 
 export function shareTokenFromHash(hash: string): string | null {

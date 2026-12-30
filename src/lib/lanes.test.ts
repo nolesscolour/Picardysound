@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import { LanePlayer } from '../audio/lanePlayer';
+import type { AudioEngine } from '../audio/engine';
+import { addNote, coerceLanes, createLanes, lengthLabel, moveNote, resizeLane, shuffleLanes, stretchEnd, stretchStart, type Lane } from './lanes';
+import { cueLaneNote, laneNote, layersHaveSound, resolveKind } from './layers';
+import { PADS, recordPad, rowForPad, spreadPads } from './pads';
+import { createDefaultPattern, patternFromSteps, withBars } from './state';
+
+const empty = (): Lane => createLanes()[0];
+const spans = (lane: Lane) => lane.notes.map((note) => [note.start, note.length]);
+
+describe('held notes', () => {
+  it('never overlap, however they are drawn, stretched or moved', () => {
+    let lane = addNote(empty(), 8, 4, 16);
+    lane = addNote(lane, 2, 20, 16);
+    expect(spans(lane)).toEqual([[2, 6], [8, 4]]);
+    expect(addNote(lane, 9, 1, 16)).toBe(lane);
+    expect(spans(stretchEnd(lane, 8, 99, 16))).toEqual([[2, 6], [8, 8]]);
+    expect(spans(stretchEnd(lane, 2, 99, 16))).toEqual([[2, 6], [8, 4]]);
+    expect(spans(stretchEnd(lane, 2, 0, 16))).toEqual([[2, 1], [8, 4]]);
+    expect(stretchStart(lane, 8, 0, 16)[1]).toBe(8);
+    expect(spans(stretchStart(lane, 2, -5, 16)[0])).toEqual([[0, 8], [8, 4]]);
+    expect(moveNote(lane, 2, 14, 16)[1]).toBe(2);
+    expect(spans(moveNote(lane, 8, 99, 16)[0])).toEqual([[2, 6], [12, 4]]);
+  });
+
+  it('repeat when the loop grows and trim when it shrinks', () => {
+    const pattern = patternFromSteps([], 100, { lanes: [addNote(empty(), 12, 4, 16), ...createLanes().slice(1)] });
+    const grown = withBars(pattern, 2);
+    expect(spans(grown.lanes[0])).toEqual([[12, 4], [28, 4]]);
+    expect(spans(withBars(grown, 1).lanes[0])).toEqual([[12, 4]]);
+    expect(spans(resizeLane(addNote(empty(), 10, 20, 32), 32, 16))).toEqual([[10, 6]]);
+  });
+
+  it('repair damaged saves', () => {
+    const lanes = coerceLanes([{ kind: 'nope', pitch: 99, notes: [{ start: 0, length: 90 }, { start: 3, length: 2 }, null, { start: 'x' }] }], 16);
+    expect(lanes).toHaveLength(16);
+    expect(lanes[0].pitch).toBe(12);
+    expect(spans(lanes[0])).toEqual([[0, 16]]);
+    expect(coerceLanes(undefined, 16)).toEqual(createLanes());
+  });
+
+  it('read in beats and bars', () => {
+    expect([1, 2, 4, 6, 16, 32].map(lengthLabel)).toEqual(['1/4 beat', '1/2 beat', '1 beat', '1.5 beats', '1 bar', '2 bars']);
+  });
+
+  it('shuffle into chords that are already in key', () => {
+    const base = { ...createDefaultPattern(), key: 2, scale: 'major' as const };
+    for (let i = 0; i < 20; i++) {
+      const lanes = shuffleLanes(base.lanes, 4, base);
+      const heard = lanes.flatMap((lane) => lane.notes.map((note) => resolveKind(base, lane.kind, lane.pitch + note.offset).offset));
+      expect(heard.length).toBeGreaterThanOrEqual(16);
+      expect(lanes.every((lane) => lane.notes.every((note) => note.start + note.length <= 64))).toBe(true);
+    }
+  });
+});
+
+describe('playing layers', () => {
+  const withLane = (lane: Lane) => patternFromSteps([], 100, { lanes: [lane, ...createLanes().slice(1)] });
+
+  /** Records what the player starts and stops. */
+  const listen = () => {
+    const log: string[] = [];
+    const engine = {
+      startHeld: (kind: string, offset: number, when: number) => {
+        log.push(`start ${kind} ${offset} @${when}`);
+        return { stop: (at?: number) => log.push(`stop @${at ?? 'now'}`) };
+      },
+    } as unknown as AudioEngine;
+    return { log, player: new LanePlayer(engine, 'live') };
+  };
+
+  it('starts a note once and stops it where it ends', () => {
+    const pattern = withLane(addNote({ ...empty(), pitch: 0 }, 2, 3, 16));
+    const { log, player } = listen();
+    for (let step = 0; step < 16; step++) player.sync((lane) => laneNote(pattern, lane, step), step);
+    expect(log).toEqual(['start pad 0 @2', 'stop @5']);
+  });
+
+  it('keeps a note that fills the loop going without a gap', () => {
+    const pattern = withLane(addNote({ ...empty(), pitch: 0 }, 0, 16, 16));
+    const { log, player } = listen();
+    for (let step = 0; step < 48; step++) player.sync((lane) => laneNote(pattern, lane, step), step);
+    expect(log).toEqual(['start pad 0 @0']);
+  });
+
+  it('joins a note halfway, follows retuning, and stops on mute', () => {
+    const lane = addNote({ ...empty(), pitch: 0 }, 0, 8, 16);
+    const { log, player } = listen();
+    player.sync((index) => laneNote(withLane(lane), index, 5), 5);
+    player.sync((index) => laneNote(withLane({ ...lane, pitch: 2 }), index, 6), 6);
+    player.sync((index) => laneNote(withLane({ ...lane, pitch: 2, muted: true }), index, 7), 7);
+    expect(log).toEqual(['start pad 0 @5', 'stop @6', 'start pad 2 @6', 'stop @7']);
+  });
+
+  it('count as sound, and solo in the headphones even when muted', () => {
+    const cue = withLane({ ...addNote(empty(), 0, 4, 16), muted: true });
+    const live = patternFromSteps([], 100);
+    expect(layersHaveSound({ live: withLane(addNote(empty(), 0, 4, 16)), cue: null, soloRow: null })).toBe(true);
+    expect(layersHaveSound({ live, cue, soloRow: null })).toBe(false);
+    expect(cueLaneNote({ live, cue, soloRow: null, soloLane: 0 }, 0, 1)?.kind).toBe('pad');
+    expect(cueLaneNote({ live, cue, soloRow: 2 }, 0, 1)).toBeNull();
+  });
+});
+
+describe('pads', () => {
+  it('record onto the matching row, then an empty one, and give up when all ten are used', () => {
+    const pattern = patternFromSteps([[0], [4], [2], [1], [3], [5], [6], [7], [8], [9]], 100);
+    const hit = recordPad(pattern, { kind: 'kick', offset: 5 }, 6);
+    expect([hit.tiles[0][6], hit.cellPitch[0][6]]).toEqual([true, 5]);
+    expect(rowForPad(pattern, { kind: 'bells', offset: 0 }, 0)).toBeNull();
+    const roomy = { ...pattern, tiles: pattern.tiles.map((cells, row) => (row === 4 ? cells.map(() => false) : cells)) };
+    const taken = recordPad(roomy, { kind: 'bells', offset: -3 }, 9);
+    expect([taken.rowInstruments[4], taken.tiles[4][9], taken.cellPitch[4][9]]).toEqual(['bells', true, -3]);
+  });
+
+  it('spread one sound across the scale', () => {
+    const pads = spreadPads('piano', { key: 9, scale: 'minor', chord: 'match' });
+    expect(pads).toHaveLength(PADS);
+    const notes = pads.map((pad) => pad.offset);
+    expect(new Set(notes.slice(0, 14)).size).toBe(14);
+    expect(notes.slice(0, 14)).toEqual([...notes.slice(0, 14)].sort((a, b) => a - b));
+  });
+});

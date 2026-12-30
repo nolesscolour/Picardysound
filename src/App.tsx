@@ -1,31 +1,33 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react';
-import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Square } from 'lucide-react';
-import { Board, TransposedBoard, type Cell } from './components/Board';
-import { ControlDeck, type PitchScope } from './components/Controls';
-import { Deck } from './components/Deck';
-import { PadsPage } from './components/PadsPage';
-import { PerformPage } from './components/PerformPage';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, Square, Undo2 } from 'lucide-react';
+import { Board, type BoardActions, type Cell } from './components/Board';
 import { CuePanel } from './components/CuePanel';
 import { CueStrip } from './components/CueStrip';
 import { InfoModal } from './components/InfoModal';
-import { NoteReadout, Lettering } from './components/Lettering';
-import { LoopScreen } from './components/LoopScreen';
 import { InstrumentPicker } from './components/InstrumentPicker';
+import { LanesView, nextNoteOffset, type LaneSelection } from './components/LanesView';
+import { LoopScreen } from './components/LoopScreen';
+import { PadsView } from './components/PadsView';
+import { FX_KEYS, FxPanel, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
 import { ToolsDrawer } from './components/ToolsDrawer';
-import { getAudioEngine, type AudioStatus, type Bus, type OutputLoss } from './audio/engine';
+import { getAudioEngine, type AudioStatus, type Bus, type HeldVoice, type OutputLoss } from './audio/engine';
+import { BEAT_FX, HOLD_FX } from './audio/roomFx';
 import { clamp } from './audio/theory';
 import { PITCH_RANGE, STEPS, getInstrument, noteFor, type InstrumentKind } from './data/instruments';
 import { generateShuffleSteps, pickShuffleBpm } from './data/shuffle';
 import { useCue } from './hooks/useCue';
+import { useEvent } from './hooks/useEvent';
 import { useMediaQuery } from './hooks/useMediaQuery';
+import { usePads } from './hooks/usePads';
 import { usePatternHistory } from './hooks/usePatternHistory';
 import { usePerform } from './hooks/usePerform';
 import { useSequencer } from './hooks/useSequencer';
-import { SWIPE_START, swipeNotches } from './lib/swipe';
-import { layersHaveSound, nextOffset, resolveNote, type PlayedNote } from './lib/layers';
+import { useTileGestures } from './hooks/useTileGestures';
+import { shuffleLanes, tuneNote, type Lane } from './lib/lanes';
+import { layersHaveSound, nextOffset, resolveKind, resolveNote, type PlayedNote } from './lib/layers';
+import { PAD_KEYS, nextPadOffset, recordPad, rowForPad, type Pad } from './lib/pads';
+import { ROLL_SIZES } from './lib/roll';
 import {
-  BAR_CHOICES,
   BPM_MAX,
   BPM_MIN,
   barsIn,
@@ -42,6 +44,29 @@ import {
   type AppState,
   type PatternSnapshot,
 } from './lib/state';
+
+type Page = 'beat' | 'layers' | 'pads';
+type PanelTab = 'sound' | 'fx';
+type PickerTarget = { page: Page; index: number };
+
+const PAGES: { id: Page; label: string }[] = [
+  { id: 'beat', label: 'Beat' },
+  { id: 'layers', label: 'Layers' },
+  { id: 'pads', label: 'Pads' },
+];
+
+const PANEL_KEY = 'picardy-panel-v1';
+
+/** Open on a desk unless you closed it last time. Always closed on a phone, where it covers the tiles. */
+function readPanel(isSmall: boolean): PanelTab | null {
+  if (isSmall) return null;
+  try {
+    if (window.localStorage.getItem(PANEL_KEY) === 'closed') return null;
+  } catch {
+    // Private mode: use the default.
+  }
+  return 'sound';
+}
 
 interface BootState {
   pattern: PatternSnapshot;
@@ -76,7 +101,7 @@ function readBootState(): BootState {
       return {
         pattern: shared,
         ...prefs,
-        notice: 'Shared loop loaded — press play to hear it.',
+        notice: 'Shared loop loaded. Press play to hear it.',
         stripHash: true,
       };
     }
@@ -98,13 +123,7 @@ function firstActiveCell(pattern: PatternSnapshot): Cell {
   return { row: 0, step: 0 };
 }
 
-function withTile(pattern: PatternSnapshot, row: number, step: number, value: boolean): PatternSnapshot {
-  if (pattern.tiles[row][step] === value) return pattern;
-  const tiles = pattern.tiles.map((cells, r) =>
-    r === row ? cells.map((cell, s) => (s === step ? value : cell)) : cells,
-  );
-  return { ...pattern, tiles };
-}
+const indexOfKey = (keys: readonly string[], key: string) => keys.indexOf(key);
 
 export default function App() {
   const engine = getAudioEngine();
@@ -126,16 +145,35 @@ export default function App() {
   const selection: Cell = { row: rawSelection.row, step: rawSelection.step % loopSteps };
   const currentBar = Math.floor(selection.step / STEPS);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [pitchScope, setPitchScope] = useState<PitchScope>('row');
+  const [pitchScope, setPitchScope] = useState<'row' | 'tile'>('row');
+  const [page, setPage] = useState<Page>('beat');
+  const [laneSelection, setLaneSelection] = useState<LaneSelection>({ lane: 0, start: null });
   const [infoOpen, setInfoOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [cueOpen, setCueOpen] = useState(false);
-  const [pickerRow, setPickerRow] = useState<number | null>(null);
+  const [picker, setPicker] = useState<PickerTarget | null>(null);
   const pickerAnchorRef = useRef<HTMLElement | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [audio, setAudio] = useState<AudioStatus>(() => engine.getStatus());
   const isTransposed = useMediaQuery(
     '(max-width: 860px) and (orientation: portrait), (max-width: 599px) and (orientation: landscape)',
+  );
+  const isSmall = useMediaQuery('(max-width: 860px), (max-height: 560px)');
+  const hasKeyboard = useMediaQuery('(hover: hover) and (pointer: fine)');
+  const [panel, setPanel] = useState<PanelTab | null>(() => readPanel(isSmall));
+  const lastTabRef = useRef<PanelTab>('sound');
+  const showPanel = useCallback(
+    (next: PanelTab | null) => {
+      if (next) lastTabRef.current = next;
+      setPanel(next);
+      if (isSmall) return;
+      try {
+        window.localStorage.setItem(PANEL_KEY, next ? 'open' : 'closed');
+      } catch {
+        // Private mode: the choice lasts for this visit.
+      }
+    },
+    [isSmall],
   );
 
   const toastTimerRef = useRef<number | null>(null);
@@ -148,8 +186,8 @@ export default function App() {
   const cue = useCue({
     draftRef: patternRef,
     draft: pattern,
-    selectedRow: selection.row,
-    onDropped: useCallback(() => notify('Dropped — the room hears your edits.'), [notify]),
+    soloTarget: page === 'layers' ? { lane: laneSelection.lane } : { row: selection.row },
+    onDropped: useCallback(() => notify('Dropped. The room hears your edits.'), [notify]),
     onLost: useCallback(
       (loss: OutputLoss) =>
         notify(
@@ -253,6 +291,15 @@ export default function App() {
     [playNow],
   );
 
+  const playKind = useCallback(
+    (kind: InstrumentKind, offset: number) => {
+      void engine.unlock().then((ok) => {
+        if (ok) playNow(kind, resolveKind(patternRef.current, kind, offset), 0.9);
+      });
+    },
+    [engine, playNow],
+  );
+
   const triggerRow = useCallback(
     (row: number, delay = 30) => {
       if (triggerTimerRef.current) window.clearTimeout(triggerTimerRef.current);
@@ -311,12 +358,15 @@ export default function App() {
   const recordingRef = useRef(false);
   const [recording, setRecording] = useState(false);
   const rollSourceRef = useRef<() => ReturnType<typeof usePerform>['rollRef']['current']>(() => null);
+  const padStepRef = useRef<(step: number, time: number, stepDur: number) => void>(() => {});
   const sequencer = useSequencer({
     getLayers: cue.getLayers,
     onBar: cue.onBar,
     getRoll: () => rollSourceRef.current(),
     canRunEmpty: () => recordingRef.current,
     onSchedule: (step, time, stepDur) => {
+      engine.tickFx(step, time, stepDur);
+      padStepRef.current(step, time, stepDur);
       if (recordingRef.current && step % 4 === 0) {
         engine.trigger('rim', step % 16 === 0 ? 7 : 0, time, stepDur, 0.6, previewBusRef.current);
       }
@@ -324,7 +374,7 @@ export default function App() {
     onEmpty: notifyEmpty,
     onBlocked: notifyBlocked,
   });
-  const { isPlaying, playhead, livePlayhead, nearestStep, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
+  const { isPlaying, heads, nearestStep, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
 
   const perform = usePerform(isPlaying, (cue.live ?? pattern).bpm);
   rollSourceRef.current = () => perform.rollRef.current;
@@ -355,21 +405,32 @@ export default function App() {
     if (recording && !isPlaying) stopRecording();
   }, [isPlaying, recording, stopRecording]);
 
-  const hitPad = useCallback(
-    (row: number) => {
-      const current = patternRef.current;
-      const kind = current.rowInstruments[row];
-      const note = resolveNote(current, row, null);
+  const getPattern = useCallback(() => patternRef.current, []);
+  const playPad = useEvent((pad: Pad, when?: number, stepDur?: number) => {
+    const note = resolveKind(patternRef.current, pad.kind, pad.offset);
+    if (when !== undefined && stepDur !== undefined) {
+      engine.trigger(pad.kind, note.offset, when, stepDur, 0.92, previewBusRef.current, note.chord);
+    } else if (engine.isUnlocked()) {
+      playNow(pad.kind, note, 1);
+    } else {
       void engine.unlock().then((ok) => {
-        if (ok) playNow(kind, note, 1);
+        if (ok) playNow(pad.kind, note, 1);
       });
-      const step = recordingRef.current ? nearestStep() : null;
-      if (step !== null) {
-        applyPattern((latest) => withTile(latest, row, step % stepsIn(latest), true), { coalesce: 'record' });
-      }
-    },
-    [applyPattern, engine, nearestStep, playNow],
-  );
+    }
+  });
+  const writePad = useEvent((pad: Pad, step: number | null) => {
+    if (!recordingRef.current) return;
+    const at = step ?? nearestStep();
+    if (at === null) return;
+    const local = at % stepsIn(patternRef.current);
+    if (rowForPad(patternRef.current, pad, local) === null) {
+      notify('All ten rows are in use. Clear one to record a new sound.');
+      return;
+    }
+    applyPattern((latest) => recordPad(latest, pad, local), { coalesce: 'record' });
+  });
+  const pads = usePads({ getPattern, isPlaying, play: playPad, record: writePad });
+  padStepRef.current = pads.onStep;
 
   // If every sounding tile disappears or gets muted while playing, pause cleanly.
   useEffect(() => {
@@ -377,20 +438,9 @@ export default function App() {
     // The ref is already set when playback starts for a take; the state is not.
     if (!recordingRef.current && !layersHaveSound(cue.getLayers())) {
       pauseSequencer();
-      notify('Loop paused — no unmuted notes left.');
+      notify('Paused. Nothing left to play.');
     }
-  }, [cue.getLayers, cue.live, cue.solo, isPlaying, notify, pattern.rowMuted, pattern.tiles, pauseSequencer, recording, selection.row]);
-
-  // With cue on the board follows your draft; otherwise it follows the room, looped zones included.
-  const boardHead = cueOn ? playhead : livePlayhead;
-  const loopPlayhead = boardHead < 0 ? -1 : boardHead % loopSteps;
-
-  /* ----------------------------- derived pitch context ----------------------------- */
-
-  const selectedInst = getInstrument(pattern.rowInstruments[selection.row]);
-  const rowOffset = pattern.rowPitch[selection.row];
-  const tileOffset = pattern.cellPitch[selection.row][selection.step];
-  const activeScopeOffset = pitchScope === 'row' ? rowOffset : (tileOffset ?? 0);
+  }, [cue.getLayers, cue.live, cue.solo, isPlaying, notify, laneSelection.lane, pattern.lanes, pattern.rowMuted, pattern.tiles, pauseSequencer, recording, selection.row]);
 
   /* ----------------------------- tile editing ----------------------------- */
 
@@ -403,204 +453,14 @@ export default function App() {
     }
   }, []);
 
-  const dragCleanupRef = useRef<(() => void) | null>(null);
-
-  /** The tile being swiped, and where to float its note. */
-  const [swipe, setSwipe] = useState<{ row: number; step: number; x: number; y: number } | null>(null);
-  const swipingRef = useRef(false);
-  // On scrolling layouts a held tile takes over the touch, so the page must not scroll under it.
-  useEffect(() => {
-    const hold = (event: TouchEvent) => {
-      if (swipingRef.current && event.cancelable) event.preventDefault();
-    };
-    document.addEventListener('touchmove', hold, { passive: false });
-    return () => document.removeEventListener('touchmove', hold);
-  }, []);
-
-  /** Move one tile to the next note up or down. Returns false at the end of the range. */
-  const stepTilePitch = (row: number, step: number, direction: 1 | -1, options: { history?: boolean; coalesce?: string }) => {
-    let moved = false;
-    // Read from the updater, not the last render: a fast swipe takes several steps between renders.
-    applyPattern((current) => {
-      const value = nextOffset(current, row, step, direction, PITCH_RANGE);
-      if (value === null) return current;
-      moved = true;
-      return {
-        ...current,
-        cellPitch: current.cellPitch.map((cells, r) =>
-          r === row ? cells.map((item, s) => (s === step ? (value === 0 ? null : value) : item)) : cells,
-        ),
-      };
-    }, options);
-    return moved;
-  };
-
-  const handleTuneTile = (row: number, step: number, direction: 1 | -1) => {
-    selectTile(row, step, 'tile');
-    if (stepTilePitch(row, step, direction, { coalesce: `pitch:tile:${row}:${step}` })) triggerEffective(row, step, 0);
-  };
-
-  /** Follow one pointer up and down until it lifts, one note per notch. The whole swipe is a single undo. */
-  const startSwipe = (pointerId: number, row: number, step: number, startY: number) => {
-    dragCleanupRef.current?.();
-    selectTile(row, step, 'tile');
-    beginGesture();
-    swipingRef.current = true;
-    const box = document.getElementById(`tile-${row}-${step}`)?.getBoundingClientRect();
-    setSwipe({ row, step, x: box ? box.left + box.width / 2 : 0, y: box ? box.top : startY });
-    void engine.unlock();
-    let done = 0;
-    const onMove = (event: PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      const target = swipeNotches(startY, event.clientY);
-      let changed = false;
-      while (done !== target) {
-        const direction = target > done ? 1 : -1;
-        if (!stepTilePitch(row, step, direction, { history: false })) break;
-        done += direction;
-        changed = true;
-      }
-      if (changed) triggerEffective(row, step, 0);
-    };
-    const finish = (event?: PointerEvent) => {
-      if (event && event.pointerId !== pointerId) return;
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      dragCleanupRef.current = null;
-      swipingRef.current = false;
-      setSwipe(null);
-      endGesture();
-    };
-    dragCleanupRef.current = finish;
-    window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-  };
-
-  /** Paint or erase every tile the pointer crosses. */
-  const startPaint = (pointerId: number, row: number, step: number, value: boolean) => {
-    dragCleanupRef.current?.();
-    beginGesture();
-    const visited = new Set<number>();
-    const applyCell = (nextRow: number, nextStep: number) => {
-      const id = nextRow * loopSteps + nextStep;
-      if (visited.has(id)) return;
-      visited.add(id);
-      selectTile(nextRow, nextStep, 'auto');
-      applyPattern((current) => withTile(current, nextRow, nextStep, value), { history: false });
-      if (value) triggerEffective(nextRow, nextStep, 25);
-    };
-    applyCell(row, step);
-    if (value) {
-      void engine.unlock().then((ok) => {
-        if (ok) triggerEffective(row, step, 0);
-      });
-    }
-    const onMove = (event: PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tile]');
-      if (tile) applyCell(Number(tile.dataset.row), Number(tile.dataset.step));
-    };
-    const finish = (event?: PointerEvent) => {
-      if (event && event.pointerId !== pointerId) return;
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      dragCleanupRef.current = null;
-      endGesture();
-    };
-    dragCleanupRef.current = finish;
-    window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-  };
-
-  /** Single, discrete toggle used for touch taps, keyboard and assistive activation. */
-  const toggleTileFromPointer = (row: number, step: number) => {
-    endGesture();
-    selectTile(row, step, 'auto');
-    const nextValue = !patternRef.current.tiles[row][step];
-    applyPattern((current) => withTile(current, row, step, nextValue));
-    if (nextValue) {
-      void engine.unlock().then((ok) => {
-        if (ok) triggerEffective(row, step, 0);
-      });
-    }
-  };
-
-  const handleTilePointerDown = (event: ReactPointerEvent<HTMLButtonElement>, row: number, step: number) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-
-    // Shift/Alt-click selects a tile for tuning without changing whether it is on.
-    if (event.shiftKey || event.altKey) {
-      event.preventDefault();
-      selectTile(row, step, 'tile');
-      document.getElementById(`tile-${row}-${step}`)?.focus({ preventScroll: true });
-      void engine.unlock().then((ok) => {
-        if (ok) triggerEffective(row, step, 0, 0.9);
-      });
-      return;
-    }
-
-    const { pointerId, clientX: startX, clientY: startY } = event;
-    const isOn = patternRef.current.tiles[row][step];
-    // Layouts that fit the window turn off touch scrolling on tiles, so fingers can paint and swipe like a mouse.
-    const pageScrolls = event.pointerType === 'touch' && getComputedStyle(event.currentTarget).touchAction !== 'none';
-
-    if (!isOn && !pageScrolls) {
-      if (event.pointerType === 'touch') event.currentTarget.releasePointerCapture?.(pointerId);
-      startPaint(pointerId, row, step, true);
-      return;
-    }
-
-    // Wait to see what this press becomes: a tap, a swipe to tune, a drag to erase, or a page scroll.
-    dragCleanupRef.current?.();
-    if (event.pointerType === 'touch') event.currentTarget.releasePointerCapture?.(pointerId);
-    let holdTimer: number | null = null;
-    const detach = () => {
-      if (holdTimer !== null) window.clearTimeout(holdTimer);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      if (dragCleanupRef.current === detach) dragCleanupRef.current = null;
-    };
-    function onMove(move: PointerEvent) {
-      if (move.pointerId !== pointerId) return;
-      const dx = Math.abs(move.clientX - startX);
-      const dy = Math.abs(move.clientY - startY);
-      if (Math.max(dx, dy) < SWIPE_START) return;
-      detach();
-      if (pageScrolls) return;
-      if (dy > dx) startSwipe(pointerId, row, step, startY);
-      else startPaint(pointerId, row, step, false);
-    }
-    function onUp(up: PointerEvent) {
-      if (up.pointerId !== pointerId) return;
-      detach();
-      toggleTileFromPointer(row, step);
-    }
-    function onCancel(cancel: PointerEvent) {
-      if (cancel.pointerId === pointerId) detach();
-    }
-    if (pageScrolls && isOn) {
-      holdTimer = window.setTimeout(() => {
-        detach();
-        navigator.vibrate?.(8);
-        startSwipe(pointerId, row, step, startY);
-      }, 220);
-    }
-    dragCleanupRef.current = detach;
-    window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-  };
-
-  const handleTileClick = (event: ReactMouseEvent<HTMLButtonElement>, row: number, step: number) => {
-    // Mouse and touch presses are handled by pointer events; detail === 0 means keyboard or assistive activation.
-    if (event.detail !== 0) return;
-    toggleTileFromPointer(row, step);
-  };
+  const tiles = useTileGestures({
+    patternRef,
+    apply: applyPattern,
+    beginGesture,
+    endGesture,
+    selectTile,
+    preview: triggerEffective,
+  });
 
   const handleNavigate = useCallback((row: number, step: number) => {
     setSelection({ row, step });
@@ -614,27 +474,16 @@ export default function App() {
     });
   };
 
-  const handleScopeChange = (scope: PitchScope) => setPitchScope(scope);
-
-  const handlePitchChange = (raw: number) => {
-    const value = clamp(Math.round(raw), -PITCH_RANGE, PITCH_RANGE);
+  const setTilePitch = (value: number) => {
     const { row, step } = selection;
     const scope = pitchScope;
+    const set = <T,>(items: T[], index: number, next: T) =>
+      items[index] === next ? items : items.map((item, i) => (i === index ? next : item));
     applyPattern(
-      (current) => {
-        if (scope === 'row') {
-          if (current.rowPitch[row] === value) return current;
-          return { ...current, rowPitch: current.rowPitch.map((item, index) => (index === row ? value : item)) };
-        }
-        const normalized = value === 0 ? null : value;
-        if (current.cellPitch[row][step] === normalized) return current;
-        return {
-          ...current,
-          cellPitch: current.cellPitch.map((cells, rowIndex) =>
-            rowIndex === row ? cells.map((item, stepIndex) => (stepIndex === step ? normalized : item)) : cells,
-          ),
-        };
-      },
+      (current) =>
+        scope === 'row'
+          ? { ...current, rowPitch: set(current.rowPitch, row, value) }
+          : { ...current, cellPitch: set(current.cellPitch, row, set(current.cellPitch[row], step, value || null)) },
       { coalesce: `pitch:${scope}:${row}:${step}` },
     );
     void engine.unlock().then((ok) => {
@@ -642,27 +491,131 @@ export default function App() {
     });
   };
 
-  // With a scale on, one press moves to the next note in the scale, not a semitone that snaps back.
-  const handlePitchNudge = (delta: number) => {
-    const step = pitchScope === 'row' ? null : selection.step;
-    const value = nextOffset(patternRef.current, selection.row, step, delta > 0 ? 1 : -1, PITCH_RANGE);
-    if (value !== null) handlePitchChange(value);
+  /* ----------------------------- layers ----------------------------- */
+
+  const editLane = useEvent((index: number, change: (lane: Lane) => Lane, live = false) => {
+    applyPattern(
+      (current) => {
+        const next = change(current.lanes[index]);
+        return next === current.lanes[index]
+          ? current
+          : { ...current, lanes: current.lanes.map((item, i) => (i === index ? next : item)) };
+      },
+      live ? { history: false } : undefined,
+    );
+  });
+
+  /** Hold a layer's sound for as long as the pointer is down. */
+  const auditionRef = useRef<HeldVoice | null>(null);
+  const auditionLane = useEvent((index: number, offset: number | null) => {
+    auditionRef.current?.stop();
+    auditionRef.current = null;
+    if (offset === null || isPlaying || !engine.isUnlocked()) return;
+    const { kind, pitch } = patternRef.current.lanes[index];
+    const note = resolveKind(patternRef.current, kind, pitch + offset);
+    auditionRef.current = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord);
+  });
+
+  const selectLane = useEvent((next: LaneSelection) => {
+    setLaneSelection(next);
+    const { kind, pitch } = patternRef.current.lanes[next.lane];
+    if (next.start === null && !isPlaying) playKind(kind, pitch);
+  });
+
+  const lane = pattern.lanes[laneSelection.lane];
+  const heldNote = lane.notes.find((note) => note.start === laneSelection.start) ?? null;
+  const setLanePitch = (value: number) => {
+    editLane(laneSelection.lane, (current) =>
+      heldNote ? tuneNote(current, heldNote.start, value) : current.pitch === value ? current : { ...current, pitch: value },
+    );
+    if (!isPlaying) playKind(lane.kind, heldNote ? lane.pitch + value : value);
   };
-  const handlePitchReset = () => {
-    if (activeScopeOffset !== 0) handlePitchChange(0);
+
+  const toggleLaneMute = useEvent((index: number) => {
+    endGesture();
+    editLane(index, (current) => ({ ...current, muted: !current.muted }));
+  });
+
+  /** The Tune slider follows whatever is selected on the page. */
+  const tuneTarget = (): TuneTarget => {
+    const toNote = (value: number) => clamp(Math.round(value), -PITCH_RANGE, PITCH_RANGE);
+    if (page === 'pads') {
+      const pad = pads.pads[pads.selected];
+      const inst = getInstrument(pad.kind);
+      return {
+        name: `Pad ${pads.selected + 1}, ${inst.name}`,
+        color: inst.color,
+        note: noteFor(inst, resolveKind(pattern, pad.kind, pad.offset).offset),
+        value: pad.offset,
+        onChange: (value) => pads.setTune(pads.selected, value),
+        onNudge: (direction) => pads.nudge(pads.selected, direction),
+      };
+    }
+    if (page === 'layers') {
+      const inst = getInstrument(lane.kind);
+      return {
+        name: inst.name,
+        color: inst.color,
+        note: noteFor(inst, resolveKind(pattern, lane.kind, lane.pitch + (heldNote?.offset ?? 0)).offset),
+        value: heldNote ? heldNote.offset : lane.pitch,
+        scopes: [
+          { id: 'lane', label: 'Layer', active: !heldNote, onPick: () => setLaneSelection({ lane: laneSelection.lane, start: null }) },
+          {
+            id: 'note',
+            label: 'Note',
+            active: heldNote !== null,
+            disabled: lane.notes.length === 0,
+            onPick: () => setLaneSelection({ lane: laneSelection.lane, start: heldNote?.start ?? lane.notes[0].start }),
+          },
+        ],
+        onChange: (value) => setLanePitch(toNote(value)),
+        onNudge: (direction) => {
+          const next = heldNote
+            ? nextNoteOffset(pattern, lane, heldNote.offset, direction)
+            : nextPadOffset(pattern, { kind: lane.kind, offset: lane.pitch }, direction);
+          if (next !== null) setLanePitch(next);
+        },
+      };
+    }
+    const { row, step } = selection;
+    const inst = getInstrument(pattern.rowInstruments[row]);
+    const target = pitchScope === 'row' ? null : step;
+    return {
+      name: target === null ? inst.name : `${inst.name}, step ${(step % STEPS) + 1}`,
+      color: inst.color,
+      note: noteFor(inst, resolveNote(pattern, row, target).offset),
+      value: target === null ? pattern.rowPitch[row] : (pattern.cellPitch[row][step] ?? 0),
+      scopes: [
+        { id: 'row', label: 'Row', active: pitchScope === 'row', onPick: () => setPitchScope('row') },
+        { id: 'tile', label: 'Tile', active: pitchScope === 'tile', onPick: () => setPitchScope('tile') },
+      ],
+      onChange: (value) => setTilePitch(toNote(value)),
+      // With a scale on, one press moves to the next note in the scale, not a semitone that snaps back.
+      onNudge: (direction) => {
+        const next = nextOffset(pattern, row, target, direction, PITCH_RANGE);
+        if (next !== null) setTilePitch(next);
+      },
+    };
   };
 
   /* ----------------------------- row voices & mute ----------------------------- */
 
-  const openPicker = useCallback((row: number, anchor: HTMLElement) => {
+  const openPicker = useCallback((target: PickerTarget, anchor: HTMLElement) => {
     pickerAnchorRef.current = anchor;
-    setPickerRow(row);
+    const { index } = target;
+    if (target.page === 'beat') setSelection((previous) => ({ row: index, step: previous.step }));
+    if (target.page === 'layers') setLaneSelection((previous) => (previous.lane === index ? previous : { lane: index, start: null }));
+    setPicker(target);
   }, []);
+  const openLanePicker = useCallback(
+    (index: number, anchor: HTMLElement) => openPicker({ page: 'layers', index }, anchor),
+    [openPicker],
+  );
 
   const closePicker = useCallback(() => {
     const anchor = pickerAnchorRef.current;
     pickerAnchorRef.current = null;
-    setPickerRow(null);
+    setPicker(null);
     if (anchor) {
       requestAnimationFrame(() => {
         if (anchor.isConnected) anchor.focus({ preventScroll: true });
@@ -707,8 +660,8 @@ export default function App() {
       }
       notify(
         wasMuted
-          ? `${inst.name} unmuted on row ${row + 1}.`
-          : `${inst.name} muted on row ${row + 1} — tiles stay on.`,
+          ? `${inst.name} is back.`
+          : `${inst.name} muted. Its tiles stay on.`,
       );
     },
     [applyPattern, endGesture, notify],
@@ -721,7 +674,7 @@ export default function App() {
     applyPattern((current) => (current.bpm === bpm ? current : { ...current, bpm }), { coalesce: 'bpm' });
   };
 
-  const handleFeelChange = (patch: Partial<Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>>) => {
+  const handleFeelChange = (patch: Partial<Feel>) => {
     endGesture();
     applyPattern((current) => ({ ...current, ...patch }), { coalesce: 'swing' in patch ? 'swing' : undefined });
   };
@@ -734,7 +687,10 @@ export default function App() {
     notify(bars > before ? 'Loop repeated to fill the new bars.' : 'Loop shortened. Undo brings the bars back.');
   };
 
-  const handleSelectBar = (bar: number) => setSelection({ row: selection.row, step: bar * STEPS + (selection.step % STEPS) });
+  const handleSelectBar = useCallback(
+    (bar: number) => setSelection(({ row, step }) => ({ row, step: bar * STEPS + (step % STEPS) })),
+    [],
+  );
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -755,24 +711,39 @@ export default function App() {
   const handleHoverToggle = () => {
     const next = !hoverSound;
     setHoverSound(next);
-    notify(next ? 'Hover sound on — glide over tiles to listen.' : 'Hover sound off.');
+    notify(next ? 'Hover sounds on. Glide over tiles to listen.' : 'Hover sounds off.');
   };
 
   const handleShuffle = () => {
     endGesture();
     const base = patternRef.current;
+    if (page === 'layers') {
+      applyPattern({ ...base, lanes: shuffleLanes(base.lanes, barsIn(base), base) });
+      setLaneSelection({ lane: 0, start: null });
+      notify('New chords under your beat. Undo brings the old ones back.');
+      return;
+    }
     const steps = generateShuffleSteps(base.rowInstruments, barsIn(base));
     const bpm = pickShuffleBpm();
     const next = patternFromShuffle(base, steps, bpm);
     applyPattern(next);
     setSelection(firstActiveCell(next));
     setPitchScope('row');
-    notify(`Fresh loop shuffled — ${bpm} BPM, row voices kept.`);
+    notify(`New beat at ${bpm} BPM. Your sounds and layers stay.`);
   };
 
   const handleClear = () => {
     endGesture();
     const current = patternRef.current;
+    if (page === 'layers') {
+      if (current.lanes.every((item) => item.notes.length === 0)) {
+        notify('The layers are already clear.');
+        return;
+      }
+      applyPattern((latest) => ({ ...latest, lanes: latest.lanes.map((item) => ({ ...item, notes: [] })) }));
+      notify('Layers cleared. Undo brings them back.');
+      return;
+    }
     const hasTiles = countActiveTiles(current.tiles) > 0;
     const hasOverrides = current.cellPitch.some((row) => row.some((value) => value !== null));
     if (!hasTiles && !hasOverrides) {
@@ -784,7 +755,7 @@ export default function App() {
       tiles: latest.tiles.map((row) => row.map(() => false)),
       cellPitch: latest.cellPitch.map((row) => row.map(() => null)),
     }));
-    notify('Tiles cleared — Undo brings them back.');
+    notify('Tiles cleared. Undo brings them back.');
   };
 
   const handleUndo = () => {
@@ -807,7 +778,7 @@ export default function App() {
   const handleCueTest = (bus: Bus) => {
     void engine.unlock().then((ok) => {
       if (ok && !engine.triggerPreview('bells', 0, 0.2, 0.9, bus) && bus === 'live') {
-        notify('The room is muted. Press MUTED to unmute it.');
+        notify('The room is muted. Press M to unmute it.');
       }
     });
   };
@@ -845,10 +816,10 @@ export default function App() {
         }
       }
       if (copied) {
-        notify('Loop link copied — send it to someone.');
+        notify('Link copied. Send it to someone.');
       } else {
         window.history.replaceState(null, '', `#p=${token}`);
-        notify('Share link is in the address bar — copy it from there.');
+        notify('The link is in the address bar. Copy it from there.');
       }
     } catch {
       notify('Could not make a share link right now.');
@@ -859,7 +830,7 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (infoOpen || toolsOpen || cueOpen || pickerRow !== null) return;
+      if (infoOpen || toolsOpen || cueOpen || picker !== null) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const tag = target?.tagName;
       const isTextEntry =
@@ -896,222 +867,322 @@ export default function App() {
         void togglePlayback();
         return;
       }
-      if (event.key.toLowerCase() === 'm' && !mod && !event.altKey) {
-        setMuted((current) => !current);
-        return;
-      }
-      const pad = /^[0-9]$/.test(event.key) && !mod && !event.altKey ? (Number(event.key) + 9) % 10 : -1;
-      if (pad >= 0) {
-        if (!event.repeat) hitPad(pad);
-        return;
-      }
-      if (event.key.toLowerCase() === 'd' && cueOn && !mod && !event.altKey && !event.repeat) {
-        if (cue.isDirty || cue.armed) cue.drop(isPlaying);
-        return;
-      }
-      if (event.key.toLowerCase() === 'f' && !mod && !event.altKey && document.fullscreenEnabled) {
-        void toggleFullscreen();
-        return;
+      const key = event.key.toLowerCase();
+      if (!mod && !event.altKey) {
+        if (page === 'pads') {
+          const pad = indexOfKey(PAD_KEYS, key);
+          if (pad >= 0) {
+            if (!event.repeat) pads.press(pad);
+            return;
+          }
+        } else {
+          const fx = HOLD_FX[indexOfKey(FX_KEYS, key)];
+          const roll = ROLL_SIZES[indexOfKey(ROLL_KEYS, key)];
+          if (fx && !event.repeat && (isPlaying || !BEAT_FX.includes(fx.id))) {
+            perform.holdFx(fx.id, perform.latch ? !perform.fx[fx.id] : true);
+          }
+          if (roll && !event.repeat && isPlaying) {
+            perform.holdRoll(roll.size, perform.latch ? perform.rollSize !== roll.size : true);
+          }
+          if (fx || roll) return;
+        }
+        if (event.repeat) return;
+        if (key === 'm') setMuted((current) => !current);
+        else if (key === 'h') showPanel(panel ? null : lastTabRef.current);
+        else if (key === 'd' && cueOn && (cue.isDirty || cue.armed)) cue.drop(isPlaying);
+        else if (key === 'f' && document.fullscreenEnabled) void toggleFullscreen();
       }
       if (event.key === '?') {
         event.preventDefault();
         setInfoOpen(true);
       }
     };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      pads.release(indexOfKey(PAD_KEYS, key));
+      if (perform.latch) return;
+      const fx = HOLD_FX[indexOfKey(FX_KEYS, key)];
+      const roll = ROLL_SIZES[indexOfKey(ROLL_KEYS, key)];
+      if (fx && page !== 'pads') perform.holdFx(fx.id, false);
+      if (roll && page !== 'pads') perform.holdRoll(roll.size, false);
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cue, cueOn, cueOpen, endGesture, hitPad, infoOpen, isPlaying, pickerRow, redo, toggleFullscreen, togglePlayback, toolsOpen, undo]);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  });
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
       if (triggerTimerRef.current) window.clearTimeout(triggerTimerRef.current);
-      dragCleanupRef.current?.();
+      auditionRef.current?.stop();
     };
   }, []);
 
-  const boardProps = {
-    pattern,
-    playhead: loopPlayhead,
-    barStart: currentBar * STEPS,
-    selection,
-    pickerRow,
-    onTilePointerDown: handleTilePointerDown,
-    onTilePointerEnter: handleTileEnter,
-    onTilePointerLeave: handleTileLeave,
-    onTileClick: handleTileClick,
-    onSelectRow: handleSelectRow,
-    onNavigate: handleNavigate,
-    onOpenPicker: openPicker,
-    onToggleMute: handleToggleRowMute,
-    onTuneTile: handleTuneTile,
+  const goTo = (next: Page) => {
+    if (next === page) return;
+    stopRecording();
+    pads.releaseAll();
+    auditionLane(0, null);
+    // A key held while changing page would never see its release.
+    if (!perform.latch) perform.release();
+    setPage(next);
   };
+
+  const selectRow = useEvent(handleSelectRow);
+  const actions = useMemo<BoardActions>(
+    () => ({
+      onTilePointerDown: tiles.onPointerDown,
+      onTilePointerEnter: handleTileEnter,
+      onTilePointerLeave: handleTileLeave,
+      onTileClick: tiles.onClick,
+      onSelectRow: selectRow,
+      onNavigate: handleNavigate,
+      onOpenPicker: (index, anchor) => openPicker({ page: 'beat', index }, anchor),
+      onToggleMute: handleToggleRowMute,
+      onTuneTile: tiles.onTune,
+    }),
+    [handleNavigate, handleTileEnter, handleTileLeave, handleToggleRowMute, openPicker, selectRow, tiles.onClick, tiles.onPointerDown, tiles.onTune],
+  );
+
+  const { swipe } = tiles;
   const swipeNote = swipe
     ? noteFor(getInstrument(pattern.rowInstruments[swipe.row]), resolveNote(pattern, swipe.row, swipe.step).offset)
     : '';
+  const soloName = getInstrument(page === 'layers' ? lane.kind : pattern.rowInstruments[selection.row]).name;
+
+  const pickerProps = () => {
+    if (!picker) return null;
+    const { index } = picker;
+    if (picker.page === 'pads') {
+      return {
+        target: `pad ${index + 1}`,
+        currentKind: pads.pads[index].kind,
+        onSelect: (kind: InstrumentKind) => {
+          pads.setPad(index, { kind });
+          playKind(kind, pads.pads[index].offset);
+        },
+      };
+    }
+    if (picker.page === 'layers') {
+      return {
+        target: `layer ${index + 1}`,
+        currentKind: pattern.lanes[index].kind,
+        muted: pattern.lanes[index].muted,
+        onSelect: (kind: InstrumentKind) => {
+          endGesture();
+          editLane(index, (current) => (current.kind === kind ? current : { ...current, kind }));
+          if (!isPlaying) playKind(kind, pattern.lanes[index].pitch);
+        },
+        onToggleMute: () => toggleLaneMute(index),
+      };
+    }
+    return {
+      target: `row ${index + 1}`,
+      currentKind: pattern.rowInstruments[index],
+      muted: pattern.rowMuted[index],
+      onSelect: (kind: InstrumentKind) => handleInstrumentSelect(index, kind),
+      onToggleMute: () => handleToggleRowMute(index),
+    };
+  };
+  const pickerContent = pickerProps();
 
   return (
     <>
       <div className="console">
-          <header className="topBar">
-            <h1 className="wordmark">
-              <Lettering text="picardysound" label="Picardysound" />
-            </h1>
+        <header className="topBar">
+          <h1 className="wordmark">Picardysound</h1>
+          <nav className="pageTabs" aria-label="Pages">
+            {PAGES.map(({ id, label }) => (
+              <button type="button" key={id} aria-current={page === id ? 'page' : undefined} onClick={() => goTo(id)}>
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="tools" role="group" aria-label="Tools">
+            <button type="button" className="key is-quiet wideOnly" onClick={handleUndo} disabled={!canUndo} aria-label="Undo" title="Undo">
+              <Undo2 size={17} aria-hidden="true" />
+            </button>
+            <button type="button" className="key is-quiet wideOnly" onClick={handleRedo} disabled={!canRedo} aria-label="Redo" title="Redo">
+              <Redo2 size={17} aria-hidden="true" />
+            </button>
+            <button type="button" className="key is-quiet wideOnly" onClick={() => setInfoOpen(true)} aria-label="How it works" title="How it works (?)">
+              <CircleHelp size={17} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="key is-quiet hasText cueKey"
+              onClick={() => setCueOpen(true)}
+              aria-label={cueOn ? 'Headphone cue is on. Open cue settings' : 'Set up headphone cue'}
+              aria-haspopup="dialog"
+              aria-pressed={cueOn}
+            >
+              <Headphones size={17} aria-hidden="true" />
+              <span>Cue</span>
+            </button>
+            <button
+              type="button"
+              className="key is-quiet"
+              onClick={() => setToolsOpen(true)}
+              aria-label="Open tools"
+              aria-haspopup="dialog"
+              title="Share, clear, full screen"
+            >
+              <Menu size={18} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        {cueOn && (
+          <CueStrip
+            cue={cue}
+            draftBpm={pattern.bpm}
+            isPlaying={isPlaying}
+            rowName={soloName}
+            onRevert={handleRevertToLive}
+            onOpenPanel={() => setCueOpen(true)}
+          />
+        )}
+
+        <main className="stage">
+          {page === 'beat' && (
+            <Board
+              pattern={pattern}
+              heads={heads}
+              followDraft={cueOn}
+              barStart={currentBar * STEPS}
+              selection={selection}
+              tall={isTransposed}
+              actions={actions}
+            />
+          )}
+          {page === 'layers' && (
+            <LanesView
+              pattern={pattern}
+              heads={heads}
+              followDraft={cueOn}
+              selection={laneSelection}
+              compact={isSmall}
+              onEdit={editLane}
+              onGestureStart={beginGesture}
+              onGestureEnd={endGesture}
+              onSelect={selectLane}
+              onOpenPicker={openLanePicker}
+              onToggleMute={toggleLaneMute}
+              onAudition={auditionLane}
+            />
+          )}
+          {page === 'pads' && (
+            <PadsView
+              pads={pads}
+              pattern={pattern}
+              recording={recording}
+              showKeys={hasKeyboard}
+              onOpenPicker={(index, anchor) => openPicker({ page: 'pads', index }, anchor)}
+            />
+          )}
+        </main>
+
+        <footer className="dock">
+          {panel && (
+            <section className="panel" aria-label={panel === 'sound' ? 'Sound controls' : 'Effects'}>
+              {panel === 'sound' ? (
+                <SoundPanel
+                  pattern={pattern}
+                  tune={tuneTarget()}
+                  volume={volume}
+                  muted={muted}
+                  cueVolume={cueOn ? cue.volume : null}
+                  onBpm={handleBpmChange}
+                  onFeel={handleFeelChange}
+                  onBars={handleLoopLength}
+                  onVolume={handleVolumeChange}
+                  onCueVolume={cue.setVolume}
+                  onMute={handleMuteToggle}
+                  onGestureStart={beginGesture}
+                  onGestureEnd={endGesture}
+                />
+              ) : (
+                <FxPanel perform={perform} isPlaying={isPlaying} showKeys={hasKeyboard && page !== 'pads'} />
+              )}
+            </section>
+          )}
+          <div className="dockBar">
             <div className="transport" role="group" aria-label="Transport">
               <button
                 type="button"
-                className={`key is-bone playKey ${isPlaying ? 'is-down' : ''}`}
-                onClick={() => {
-                  void togglePlayback();
-                }}
+                className="key is-bone playKey"
+                onClick={() => void togglePlayback()}
                 aria-label={isPlaying ? 'Pause loop' : 'Play loop'}
                 title="Play / pause (Space)"
               >
                 {isPlaying ? (
-                  <Pause size={20} fill="currentColor" stroke="none" aria-hidden="true" />
+                  <Pause size={19} fill="currentColor" stroke="none" aria-hidden="true" />
                 ) : (
-                  <Play size={20} fill="currentColor" stroke="none" aria-hidden="true" />
+                  <Play size={19} fill="currentColor" stroke="none" aria-hidden="true" />
                 )}
               </button>
               <button type="button" className="key" onClick={stopSequencer} aria-label="Stop and rewind" title="Stop and rewind">
-                <Square size={14} fill="currentColor" stroke="none" aria-hidden="true" />
+                <Square size={13} fill="currentColor" stroke="none" aria-hidden="true" />
               </button>
-              <button type="button" className="key hasText" onClick={handleShuffle} title="Make a new groove with your current voices">
-                <Dices size={17} aria-hidden="true" />
-                Shuffle
-              </button>
+              {page === 'pads' ? (
+                <button type="button" className="key hasText recordKey" aria-pressed={recording} aria-label="Record" onClick={() => void handleRecord()}>
+                  <i aria-hidden="true" />
+                  <span>Record</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="key hasText"
+                  onClick={handleShuffle}
+                  aria-label="Shuffle"
+                  title={page === 'layers' ? 'New chords in your key' : 'New beat with your sounds'}
+                >
+                  <Dices size={17} aria-hidden="true" />
+                  <span>Shuffle</span>
+                </button>
+              )}
             </div>
-
             <LoopScreen
               pattern={pattern}
               live={cue.live}
-              playhead={boardHead}
-              livePlayhead={livePlayhead}
-              currentBar={currentBar}
+              heads={heads}
+              currentBar={page === 'beat' ? currentBar : null}
               muted={muted}
               onSelectBar={handleSelectBar}
             />
-
-            <div className="barsPick" role="group" aria-label="Loop length in bars">
-              <span aria-hidden="true">Bars</span>
-              <div className="segment">
-                {BAR_CHOICES.map((count) => (
-                  <button
-                    type="button"
-                    key={count}
-                    aria-pressed={barsIn(pattern) === count}
-                    aria-label={count === 1 ? '1 bar' : `${count} bars`}
-                    onClick={() => handleLoopLength(count)}
-                  >
-                    {count}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="tools" role="group" aria-label="Tools and help">
-              <button
-                type="button"
-                className={`key hasText cueKey ${cueOn ? 'is-down' : ''}`}
-                onClick={() => setCueOpen(true)}
-                aria-label={cueOn ? 'Headphone cue is on. Open cue settings' : 'Set up headphone cue'}
-                aria-haspopup="dialog"
-                aria-expanded={cueOpen}
-                title="Headphone cue"
-              >
-                <Headphones size={18} aria-hidden="true" />
-                Cue
+            <div className="panelTabs" role="group" aria-label="Controls">
+              <button type="button" className="key hasText" aria-expanded={panel === 'sound'} onClick={() => showPanel(panel === 'sound' ? null : 'sound')}>
+                Sound
+              </button>
+              <button type="button" className="key hasText" aria-expanded={panel === 'fx'} onClick={() => showPanel(panel === 'fx' ? null : 'fx')}>
+                Effects
               </button>
               <button
                 type="button"
-                className="key"
-                onClick={() => setInfoOpen(true)}
-                aria-label="Open field guide"
-                title="Field guide (?)"
+                className="key wideOnly"
+                aria-label={panel ? 'Hide controls' : 'Show controls'}
+                title={panel ? 'Hide controls (H)' : 'Show controls (H)'}
+                onClick={() => showPanel(panel ? null : lastTabRef.current)}
               >
-                <CircleHelp size={18} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="key"
-                onClick={() => setToolsOpen(true)}
-                aria-label="Open toolbox"
-                aria-haspopup="dialog"
-                aria-expanded={toolsOpen}
-                title="Undo, share, clear, full screen"
-              >
-                <Menu size={19} aria-hidden="true" />
+                {panel ? <ChevronDown size={17} aria-hidden="true" /> : <ChevronUp size={17} aria-hidden="true" />}
               </button>
             </div>
-          </header>
-
-          {cueOn && (
-            <CueStrip
-              cue={cue}
-              draftBpm={pattern.bpm}
-              isPlaying={isPlaying}
-              rowName={selectedInst.name}
-              onRevert={handleRevertToLive}
-              onOpenPanel={() => setCueOpen(true)}
-            />
-          )}
-
-          <main className="stage">
-            {isTransposed ? <TransposedBoard {...boardProps} /> : <Board {...boardProps} />}
-          </main>
-
-          <Deck>
-          <ControlDeck
-            pattern={pattern}
-            inst={selectedInst}
-            selection={selection}
-            pitchScope={pitchScope}
-            activeScopeOffset={activeScopeOffset}
-            heardOffset={resolveNote(pattern, selection.row, pitchScope === 'row' ? null : selection.step).offset}
-            muted={muted}
-            volume={volume}
-            onPitchChange={handlePitchChange}
-            onPitchNudge={handlePitchNudge}
-            onPitchReset={handlePitchReset}
-            onPitchGestureStart={beginGesture}
-            onPitchGestureEnd={endGesture}
-            onScopeChange={handleScopeChange}
-            onBpmChange={handleBpmChange}
-            onBpmGestureStart={beginGesture}
-            onBpmGestureEnd={endGesture}
-            onFeelChange={handleFeelChange}
-            onVolumeChange={handleVolumeChange}
-            onMuteToggle={handleMuteToggle}
-          />
-            <PerformPage perform={perform} isPlaying={isPlaying} />
-            <PadsPage
-              pattern={pattern}
-              playhead={loopPlayhead}
-              recording={recording}
-              onHit={hitPad}
-              onRecord={() => void handleRecord()}
-            />
-          </Deck>
+          </div>
+        </footer>
       </div>
 
       {swipe && (
-        <div className="swipeNote" style={{ left: swipe.x, top: swipe.y }} role="status" aria-label={swipeNote}>
-          <NoteReadout note={swipeNote} />
+        <div className="swipeNote" style={{ left: swipe.x, top: swipe.y }} role="status">
+          {swipeNote}
         </div>
       )}
 
-      {pickerRow !== null && (
-        <InstrumentPicker
-          row={pickerRow}
-          currentKind={pattern.rowInstruments[pickerRow]}
-          muted={pattern.rowMuted[pickerRow]}
-          anchor={pickerAnchorRef.current}
-          onSelect={handleInstrumentSelect}
-          onToggleMute={handleToggleRowMute}
-          onClose={closePicker}
-        />
-      )}
+      {pickerContent && <InstrumentPicker {...pickerContent} anchor={pickerAnchorRef.current} onClose={closePicker} />}
 
       {toolsOpen && (
         <ToolsDrawer
@@ -1133,6 +1204,11 @@ export default function App() {
             setToolsOpen(false);
             setCueOpen(true);
           }}
+          onOpenGuide={() => {
+            setToolsOpen(false);
+            setInfoOpen(true);
+          }}
+          clearing={page === 'layers' ? 'layers' : 'tiles'}
           onClose={closeTools}
         />
       )}
@@ -1143,7 +1219,6 @@ export default function App() {
 
       {toast && (
         <div className="toast" role="status" aria-live="polite" key={toast.id}>
-          <span className="toastDot" aria-hidden="true" />
           {toast.text}
         </div>
       )}

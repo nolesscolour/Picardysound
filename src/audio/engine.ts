@@ -37,6 +37,33 @@ interface Sink {
   element: HTMLAudioElement | null;
 }
 
+/** A note that sounds until it is told to stop. */
+export interface HeldVoice {
+  stop: (at?: number) => void;
+}
+
+/** Voices are mixed for short hits. These even them out once they settle, measured so three held notes sit just under the beat. */
+const HELD_LEVEL: Record<InstrumentKind, number> = {
+  kick: 0.5,
+  clap: 2.5,
+  hat: 2.5,
+  ohat: 3,
+  acid: 1.1,
+  organ: 1.4,
+  stab: 6,
+  kalimba: 1,
+  bells: 1.7,
+  piano: 1,
+  guitar: 1.4,
+  pad: 3,
+  breath: 2.2,
+  drone: 1.5,
+  bass: 0.7,
+  rain: 3,
+  shaker: 2.2,
+  rim: 1.2,
+};
+
 export const MAX_SYNC_MS = 400;
 
 type AudioContextCtor = typeof AudioContext;
@@ -116,6 +143,7 @@ export class AudioEngine {
   private impulse!: AudioBuffer;
   private fx: RoomFx | null = null;
   private fxTempo = 106;
+  private fxAmount = 0.6;
   private routing: CueRouting | null = null;
   private sinks: Sink[] = [];
   private routeNodes: AudioNode[] = [];
@@ -126,6 +154,8 @@ export class AudioEngine {
   private lossListeners = new Set<(loss: OutputLoss) => void>();
   private whiteNoise!: AudioBuffer;
   private pinkNoise!: AudioBuffer;
+  /** While set, the voice being built sustains, and its sources are collected here instead of being timed out. */
+  private holding: AudioScheduledSourceNode[] | null = null;
   private driveCurve: Float32Array<ArrayBuffer> = makeDriveCurve(1.8);
   private analyser: AnalyserNode | null = null;
   private meterData: Float32Array<ArrayBuffer> | null = null;
@@ -232,9 +262,12 @@ export class AudioEngine {
     this.ctx = ctx;
 
     this.impulse = makeImpulse(ctx, 2.7, 2.8);
+    this.whiteNoise = makeWhiteNoise(ctx, 2.2);
+    this.pinkNoise = makePinkNoise(ctx, 2.2);
     // Effects sit on the room only, so the headphones stay clean while you perform.
-    this.fx = new RoomFx(ctx, this.impulse);
+    this.fx = new RoomFx(ctx, this.impulse, this.whiteNoise);
     this.fx.setTempo(this.fxTempo);
+    this.fx.setAmount(this.fxAmount);
     this.live = this.createMix(ctx, this.fx);
 
     this.analyser = ctx.createAnalyser();
@@ -243,9 +276,6 @@ export class AudioEngine {
     this.meterData = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
     this.live.gain.connect(this.analyser);
     this.live.delay.connect(ctx.destination);
-
-    this.whiteNoise = makeWhiteNoise(ctx, 2.2);
-    this.pinkNoise = makePinkNoise(ctx, 2.2);
 
     this.applyGains(false);
     ctx.onstatechange = () => {
@@ -290,6 +320,15 @@ export class AudioEngine {
   setFilter(amount: number): void {
     if (amount !== 0) void this.unlock();
     this.fx?.setFilter(amount);
+  }
+
+  setFxAmount(amount: number): void {
+    this.fxAmount = amount;
+    this.fx?.setAmount(amount);
+  }
+
+  tickFx(step: number, time: number, stepDur: number): void {
+    this.fx?.tick(step, time, stepDur);
   }
 
   setFxTempo(bpm: number): void {
@@ -486,6 +525,39 @@ export class AudioEngine {
     return bus === 'live' ? !this.muted : this.cueAudible;
   }
 
+  /**
+   * Same voices as the tiles, but they sustain. Works while the room is muted,
+   * so unmuting halfway through a long note brings it in.
+   */
+  startHeld(kind: InstrumentKind, offset: number, when: number, velocity = 0.85, bus: Bus = 'live', chord?: number[]): HeldVoice | null {
+    const track = (bus === 'live' ? this.live : this.cue)?.tracks.get(kind);
+    if (!this.ctx || !track || (bus === 'cue' && !this.cueAudible)) return null;
+    const ctx = this.ctx;
+    const start = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);
+    const out = ctx.createGain();
+    out.gain.value = HELD_LEVEL[kind];
+    out.connect(track.input);
+    const sources: AudioScheduledSourceNode[] = [];
+    this.holding = sources;
+    try {
+      this.build(getInstrument(kind), out, offset, start, 0.3, velocity, chord);
+    } finally {
+      this.holding = null;
+    }
+    const release = getInstrument(kind).sustainSteps >= 3 ? 0.12 : 0.04;
+    let stopped = false;
+    return {
+      stop: (at = 0) => {
+        if (stopped) return;
+        stopped = true;
+        const end = Math.max(at, ctx.currentTime, start);
+        out.gain.setValueAtTime(HELD_LEVEL[kind], end);
+        out.gain.setTargetAtTime(0, end, release);
+        sources.forEach((source) => source.stop(end + release * 7));
+      },
+    };
+  }
+
   trigger(
     kind: InstrumentKind,
     offset: number,
@@ -506,6 +578,18 @@ export class AudioEngine {
     out.connect(track.input);
 
     try {
+      this.build(inst, out, offset, t, stepDur, velocity, chord);
+    } catch (error) {
+      console.warn('Could not schedule voice', inst.kind, error);
+      try {
+        out.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+  }
+
+  private build(inst: Instrument, out: GainNode, offset: number, t: number, stepDur: number, velocity: number, chord?: number[]): void {
       switch (inst.kind) {
         case 'kick':
           this.voiceKick(out, inst, offset, t, velocity);
@@ -562,14 +646,6 @@ export class AudioEngine {
         default:
           out.disconnect();
       }
-    } catch (error) {
-      console.warn('Could not schedule voice', inst.kind, error);
-      try {
-        out.disconnect();
-      } catch {
-        // Already disconnected.
-      }
-    }
   }
 
   /* ----------------------------- helpers ----------------------------- */
@@ -586,7 +662,9 @@ export class AudioEngine {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    // Held plucks settle and ring on. Clicks under a tenth of a second stay clicks.
+    const rests = this.holding && decay >= 0.1;
+    gain.gain.exponentialRampToValueAtTime(rests ? Math.max(0.0002, peak * 0.45) : 0.0001, t + attack + decay);
     return gain;
   }
 
@@ -601,12 +679,15 @@ export class AudioEngine {
     release: number,
   ): { node: GainNode; endTime: number } {
     const gain = ctx.createGain();
+    // Slow swells are lovely over ten steps and silent over two, so held notes come in faster.
+    if (this.holding) attack = Math.min(attack, 0.14);
     const sustain = Math.max(0.0002, peak * sustainRatio);
     const decayEnd = t + attack + decay;
     const releaseStart = Math.max(holdEnd, decayEnd);
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
     gain.gain.exponentialRampToValueAtTime(sustain, decayEnd);
+    if (this.holding) return { node: gain, endTime: decayEnd };
     if (releaseStart > decayEnd) gain.gain.setValueAtTime(sustain, releaseStart);
     gain.gain.exponentialRampToValueAtTime(0.0001, releaseStart + release);
     return { node: gain, endTime: releaseStart + release };
@@ -621,7 +702,8 @@ export class AudioEngine {
 
   private finish(out: GainNode, sources: AudioScheduledSourceNode[], endTime: number): void {
     const stopAt = endTime + 0.08;
-    sources.forEach((source) => {
+    if (this.holding) this.holding.push(...sources);
+    else sources.forEach((source) => {
       try {
         source.stop(stopAt);
       } catch {
@@ -654,7 +736,7 @@ export class AudioEngine {
     amp.gain.setValueAtTime(0.0001, t);
     amp.gain.exponentialRampToValueAtTime(0.98 * velocity, t + 0.004);
     amp.gain.exponentialRampToValueAtTime(0.34 * velocity, t + 0.15);
-    amp.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    amp.gain.exponentialRampToValueAtTime(this.holding ? 0.3 * velocity : 0.0001, t + 0.42);
 
     const shaper = ctx.createWaveShaper();
     shaper.curve = this.driveCurve;
@@ -711,7 +793,7 @@ export class AudioEngine {
   private voiceHat(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
     const ctx = this.ctx!;
     const open = inst.kind === 'ohat';
-    const decay = open ? 0.36 : 0.052;
+    const decay = open || this.holding ? 0.36 : 0.052;
     const cutoff = clamp(cutoffFor(inst, offset), 1800, 12000);
 
     const highpass = ctx.createBiquadFilter();
@@ -872,7 +954,7 @@ export class AudioEngine {
     const ctx = this.ctx!;
     const cutoff = clamp(cutoffFor(inst, offset), 900, 4200);
     const ping = this.tone(ctx, 'triangle', clamp(cutoff * 0.56, 420, 1500));
-    const pingGain = this.percGain(ctx, t, 0.42 * velocity, 0.001, 0.045);
+    const pingGain = this.percGain(ctx, t, 0.42 * velocity, 0.001, this.holding ? 0.4 : 0.045);
     ping.connect(pingGain).connect(out);
     ping.start(t);
 
@@ -1245,7 +1327,7 @@ export class AudioEngine {
     highpass.connect(band).connect(mix).connect(out);
 
     const burstA = this.noiseSource(ctx, this.whiteNoise);
-    const envA = this.percGain(ctx, t, 0.4 * velocity, 0.003, 0.085);
+    const envA = this.percGain(ctx, t, 0.4 * velocity, 0.003, this.holding ? 0.2 : 0.085);
     burstA.connect(envA).connect(mix);
     burstA.start(t, Math.random() * 1.5);
 

@@ -32,7 +32,8 @@ interface CueOptions {
   /** The pattern being edited. */
   draftRef: RefObject<PatternSnapshot>;
   draft: PatternSnapshot;
-  selectedRow: number;
+  /** What Solo isolates: the selected row or layer. */
+  soloTarget: { row: number } | { lane: number };
   onDropped: () => void;
   onLost: (loss: OutputLoss) => void;
 }
@@ -41,7 +42,7 @@ interface CueOptions {
  * With cue off, edits go straight to the room. With cue on, the room keeps a
  * frozen `live` copy and edits stay in the headphones until they are dropped.
  */
-export function useCue({ draftRef, draft, selectedRow, onDropped, onLost }: CueOptions) {
+export function useCue({ draftRef, draft, soloTarget, onDropped, onLost }: CueOptions) {
   const engine = getAudioEngine();
   const [mode, setMode] = useState<CueMode>('off');
   const [live, setLive] = useState<PatternSnapshot | null>(null);
@@ -51,8 +52,11 @@ export function useCue({ draftRef, draft, selectedRow, onDropped, onLost }: CueO
   const [prefs, setPrefs] = useState(loadPrefs);
   const liveRef = useRef<PatternSnapshot | null>(null);
   const armedRef = useRef(false);
-  const soloRowRef = useRef<number | null>(null);
-  soloRowRef.current = solo ? selectedRow : null;
+  const soloRef = useRef<Pick<PlaybackLayers, 'soloRow' | 'soloLane'>>({ soloRow: null, soloLane: null });
+  soloRef.current = {
+    soloRow: solo && 'row' in soloTarget ? soloTarget.row : null,
+    soloLane: solo && 'lane' in soloTarget ? soloTarget.lane : null,
+  };
   const callbacksRef = useRef({ onDropped, onLost });
   callbacksRef.current = { onDropped, onLost };
 
@@ -88,7 +92,7 @@ export function useCue({ draftRef, draft, selectedRow, onDropped, onLost }: CueO
   const getLayers = useCallback((): PlaybackLayers => {
     const current = draftRef.current;
     return liveRef.current
-      ? { live: liveRef.current, cue: current, soloRow: soloRowRef.current }
+      ? { live: liveRef.current, cue: current, ...soloRef.current }
       : { live: current, cue: null, soloRow: null };
   }, [draftRef]);
 

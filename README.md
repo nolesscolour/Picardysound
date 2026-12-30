@@ -1,6 +1,6 @@
 # Picardysound — Pocket groovebox
 
-Picardysound is a small, warm, tactile groovebox that lives in the browser: a tile sequencer with ten rows, loops of 1, 2 or 4 bars, eighteen playable voices, per-row mute, contextual tuning, and shareable loops. Paint a beat, swap any row into a house kit staple or a soft synth, tune it by semitones or tone steps, and let the loop run. Everything is synthesised in the browser with the native Web Audio API.
+Picardysound is a small, warm, tactile groovebox that lives in the browser: paint a beat on tiles, hold long sounds under it, play sixteen pads on top, and share the loop as a link. Loops run 1, 2 or 4 bars with eighteen sounds. Everything is synthesised in the browser with the native Web Audio API.
 
 ## Run it
 
@@ -14,91 +14,52 @@ npm test          # unit tests (Vitest)
 
 ## How to play
 
-- **Paint** — click, tap, or drag across the 16×10 tile board. Each row is one voice, each column is a 16th-note step grouped into four beats. Empty tiles are silent; lit tiles play.
-- **Swipe to tune** — drag a lit tile up or down to change its note, one note per notch. On layouts that scroll, hold the tile first. `Alt` + `↑`/`↓` does the same from the keyboard. With cue on, only you hear it until you drop.
-- **Perform** — hold a loop key (1 bar down to 1/4 beat) to repeat that zone; let go and playback lands on the beat it would have reached. Hold Echo, Space, No bass or Grit, and turn the Filter from dark to bright. **Keep on** makes the keys stay down. None of this is saved into the loop, and with cue on it only affects the room.
-- **Pads** — one pad per row, also on keys `1`–`0`. **Record** writes hits to the nearest step with a click to follow, and one undo removes the take.
-- **Swap voices** — press the rounded voice button at the start of any row (or the `ROW` header in transposed view) to open the voice picker. Pick another instrument and the picker stays open so you can audition a few; the row's tiles stay put and recolour to match the new voice. The library has 18 voices in three groups:
-  - **House kit** — House Kick, Hand Clap, Closed Hat, Open Hat, Acid Bass, House Organ, Rave Stab
-  - **Keys & synth** — Soft Kalimba, Soft Bells, Felt Piano, Muted Guitar, Soft Pad, Breath Pad, Ambient Drone, Lo-fi Bass
-  - **Perc & texture** — Rain Texture, Subtle Shaker, Rim Click
-- **Mute a row** — press `M` beside any row (or **Mute** inside that row's picker). A muted row keeps its tiles lit and its voice, but is skipped during playback and previews. The header shows how many rows are muted.
-- **Tune** — click a tile, its row's note pill, or a row header to select it, then use the dark control deck's **Tune** module. Choose **Instrument** to transpose an entire row or **Tile** to layer a per-tile override on top; the single knob, ± buttons and **Reset** act on the active scope only. Pitched voices move in semitones; noise and texture voices treat the offset as tone/filter steps. Coral row notes mark row tuning, coral tile corners mark per-tile overrides, and the header counts what is tuned. `Shift`/`Alt`-click a tile to select it without toggling.
-- **Bars & feel** — pick a loop length of 1, 2 or 4 bars above the tiles; growing the loop repeats what's there. Number tabs choose the bar you're editing, with a yellow ring on the one playing. **Swing** sits under the tempo.
-- **Key & chords** — choose a note and scale and every pitched row except the kick lands in key. Your tuning isn't rewritten, so turning the scale off restores it. **Stab chord** follows the scale, or can be minor, major, or a **Picardy ending**: the last stab of the loop resolves to a major chord on the home note.
-- **Control the sound** — the **Tempo** knob spans 50–128 BPM, **Level** sets master volume and master mute. Play starts and pauses the loop; the square stops and rewinds.
-- **Shuffle** — the button above the tiles builds a fresh groove around your current row voices and picks a new tempo (clearing mutes and tuning, fully undoable).
-- **Headphone cue** — the headphones button lets you hear edits before the room does. Connect two outputs, or one output with a DJ splitter cable. The room keeps playing the live loop until you press **Drop**, which swaps your edits in on the next bar. **Solo** plays only the selected row in your headphones. Two outputs needs Safari 18.4+, desktop Chrome, Edge or Firefox; the splitter should work anywhere.
-- **Tools** — the hamburger opens the toolbox drawer: **Undo**/**Redo**, **Share loop**, **Clear tiles**, and a **Hover sounds** switch. Every edit is undoable.
-- **Share & keep** — tiles, tuning, row voices, row mutes, tempo, master volume and hover preference autosave locally. **Share loop** copies a compact `#p=…` link that restores the pattern, tempo, row voices, mutes and tuning on another device while keeping that device's own volume.
+**Beat.** Ten rows of sounds, sixteen steps to a bar. Tap or drag to place tiles. Drag a lit tile up or down to change its note, or sideways to erase. Press a sound's name to swap it, its note to tune the row, or `M` to mute it.
+
+**Layers.** Sixteen lines for sounds that last. Drag along a line to hold a sound for that long. Drag either end to stretch it, the middle to move it, or up and down to change its note. Double-press or `Delete` removes it. Layers loop with the tiles, and Shuffle here writes chords in your key.
+
+**Pads.** Sixteen pads, each with its own sound and note. In Tune, drag a pad up or down. Repeat rolls a held pad in time with the beat. Spread puts one sound on all sixteen pads, climbing through your scale. Record writes your hits onto the tiles, and one undo removes the take.
+
+**Sound panel.** Tempo, swing, loop length, tuning, key, scale, stab chord and volume. Sliders only move when you drag them, so a stray press changes nothing. Double-press one to reset it. With a scale set, every note lands in key; the kick keeps its own tuning. The Picardy ending turns the last stab of the loop into a major chord on the home note.
+
+**Effects panel.** Hold a Loop key to repeat a moment; let go and the beat carries on where it would have been. Hold Echo, Space, No bass, Grit, Swirl, Chop, Wobble, Pump, Build or Brake. Amount sets their strength and Keep on latches them. None of it is saved into the loop.
+
+**Headphone cue.** Hear your edits before the room does, using two outputs or a DJ splitter cable. Drop swaps them in on the next bar. Two outputs need Safari 18.4+, or desktop Chrome, Edge or Firefox.
+
+Everything saves on your device. **Share loop** copies a link with the tiles, layers, sounds and tuning. Pads and volume stay with you.
 
 ## Keyboard shortcuts
 
 | Keys | Action |
 | --- | --- |
-| `Space` | Play / pause the loop (or activate a focused button) |
-| `←` `→` `↑` `↓` | Move focus through tiles (direction follows the board orientation) |
-| `Home` / `End` | Jump to the first / last step |
-| `Enter` / `Space` on a tile | Toggle the focused tile |
-| `Shift` + click a tile | Select it for tuning without toggling |
-| Arrow keys on a knob | Adjust tempo, pitch or volume |
-| `Cmd/Ctrl + Z` | Undo |
-| `Shift + Cmd/Ctrl + Z` or `Cmd/Ctrl + Y` | Redo |
-| `M` | Mute / unmute master sound |
-| `D` | Drop your edits to the room (cue on) |
-| `F` | Full screen |
-| `?` | Open the field guide |
-| `Esc` | Close the field guide, toolbox drawer or voice picker |
+| `Space` | Play / pause |
+| `H` | Hide or show the controls |
+| `Q` to `P` | Hold for effects |
+| `Z` to `B` | Hold to loop a moment |
+| `1`–`4`, `Q`–`R`, `A`–`F`, `Z`–`V` | Play the pads, on the Pads page |
+| Arrows | Move through tiles, or move and tune a held note |
+| `Shift` + `←` `→` | Stretch a held note |
+| `Alt` + `↑` `↓` | Tune a tile |
+| `Shift` + click | Select a tile without switching it |
+| `Cmd/Ctrl` + `Z` | Undo (add `Shift` to redo) |
+| `M`, `F`, `?` | Mute the room, full screen, guide |
+| `D` | Drop your edits to the room, with cue on |
 
-Inside the open voice picker, `↑`/`↓`/`Home`/`End` move between voices and `Enter` picks the focused one. Tab focus is trapped in the drawer, the field guide and the picker, and returns to where it opened from when they close.
+## Layout
 
-## Layout & responsiveness
-
-- **Header** — transport, Shuffle, the loop screen, loop length, Cue, guide and tools. The screen shows the whole loop; press a bar to edit it. With cue on it shows two lines: Room and You.
-- **Board** — 16 steps × 10 sounds. On portrait screens up to 860px it turns: sounds across, time down.
-- **Deck** — three tabs, Sound, Perform and Pads, on one strip you can swipe sideways. On narrow screens each panel is its own stop.
-- **Outline and fill** — an outlined tile is placed; a filled one is sounding.
-- **Colour** — amber is drums, red is bass, violet is keys, teal is texture. Everything else is neutral.
+The app always fits the window. The controls panel hides, and the tiles take its space. On small screens it slides over the tiles instead. A lit ring means placed; a full light means sounding. Amber is drums, red is bass, violet is keys, teal is texture, and the rest of the console is neutral.
 
 ## Design & tech
 
 - **Stack:** Vite, React 19, TypeScript (strict), plain CSS, `lucide-react`, Fontsource (Archivo Variable), `vite-plugin-pwa`.
 - **Audio:** `src/audio/engine.ts` synthesises all 18 voices procedurally (oscillators, filtered noise, waveshaping, generated reverb impulse) behind a reverb bus → compressor limiter → master gain → analyser. Playback uses a look-ahead scheduler (worker ticker + `AudioContext` clock) and a rAF playhead; muted rows are skipped at trigger time. Previews are rate-limited and deduped; noise/texture voices repurpose pitch offsets as cutoff movement.
-- **State:** `src/lib/state.ts` defines the v3 pattern snapshot (`tiles`, `rowPitch`, `cellPitch`, `rowInstruments`, `rowMuted`, `bpm`, `swing`, `key`, `scale`, `chord`), app state (`volume`, `hoverSound`), validation/coercion for stored data and the compact binary base64url share codec (version 3; version 2 links still open). Stored data lives under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically. `usePatternHistory` provides gesture-aware undo/redo (80 entries, coalescing for knob ramps) and includes voices and mutes in its pattern key.
+- **Held notes:** `src/audio/lanePlayer.ts` compares what each layer should hold with what is sounding, once per step, so edits work mid-note.
+- **Smoothness:** the playhead lives outside React (`src/lib/heads.ts`), so playing never redraws the app.
+- **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 4; links from versions 2 and 3 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
 - **PWA:** installable manifest, generated service worker precaching the app shell and assets for offline use, app icons and favicon.
 - **Accessibility:** native buttons with `aria-pressed` state and descriptive tile labels, roving tab index, visible focus rings, labelled sliders with value text, live pitch readouts and toasts, focus-trapped dialogs (field guide, drawer, picker, row inspector relationship), `Esc` handling with focus restoration, and reduced-motion support.
 
-## Project layout
-
-```
-src/
-  App.tsx                 orchestration, picker/mute/shuffle/share, previews, shortcuts
-  main.tsx                entry point + font imports
-  styles.css              console design system, board, deck, picker, drawer, responsive rules
-  audio/
-    engine.ts             Web Audio graph + 18 procedural voices
-    theory.ts             pitch, Hz, signed offset helpers
-  components/
-    Board.tsx             standard + transposed tile grids, row headers, inspector
-    Controls.tsx          ControlDeck: SVG knobs, scope switch, monitor
-    InstrumentPicker.tsx  voice popover / bottom sheet with mute toggle
-    ToolsDrawer.tsx       hamburger toolbox drawer
-    InfoModal.tsx         field guide dialog
-  data/
-    instruments.ts        the 18-voice library, defaults, pitch/cutoff helpers
-    shuffle.ts            instrument-aware shuffle generator + tempo picker
-  hooks/
-    useSequencer.ts       look-ahead scheduler and playhead
-    usePatternHistory.ts  undo/redo, gestures, coalescing
-    useMediaQuery.ts      responsive board switch
-  lib/
-    state.ts              v3 storage schema, coercion, share codec
-    ticker.ts             worker-backed interval with fallback
-```
-
-## Tests
-
-`npm test` covers the share codec (round trips, zero-offset normalisation, damaged tokens, rejected versions/voices/mute bits/lengths), stored-state coercion, the instrument-aware shuffle generator invariants, and pitch/format helpers with the full voice library. Interaction flows (painting, drag and touch scrolling, voice picking and auditioning, row and master mutes, contextual tuning, knobs, undo/redo, shuffle, share links, persistence, drawer and modal focus traps, transposed inspector, landscape layouts, offline load) were verified end-to-end in Chrome during development.
+`CLAUDE.md` maps the code in detail. `npm test` covers the share codec, saved data, layers, pads, cue, loop timing and pitch rules.
 
 ## Notes
 

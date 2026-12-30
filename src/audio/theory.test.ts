@@ -98,10 +98,11 @@ describe('instrument library', () => {
     expect(describeOffset(piano, 2)).toEqual({ big: 'E4', caption: '330 Hz' });
   });
 
-  it('maps noise and percussion instruments to filter cutoff instead of notes', () => {
-    expect(noteFor(rain, 0)).toBe('1.5 kHz');
-    expect(noteFor(shaker, 0)).toBe('5.8 kHz');
-    expect(noteFor(getInstrument('clap'), 0)).toBe('1.4 kHz');
+  it('describes noise and percussion by how far they are tuned, not by note', () => {
+    expect(noteFor(rain, 0)).toBe('0');
+    expect(noteFor(shaker, -3)).toBe('-3');
+    expect(noteFor(getInstrument('clap'), 0)).toBe('0');
+    expect(noteFor(getInstrument('clap'), 5)).toBe('+5');
     expect(cutoffFor(rain, 12)).toBeCloseTo(3000, 5);
     expect(cutoffFor(rain, -12)).toBeCloseTo(750, 5);
     expect(describeOffset(rain, 0)).toEqual({ big: '1.5 kHz', caption: 'filter cutoff' });

@@ -1,26 +1,29 @@
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronDown } from 'lucide-react';
-import { ROWS, STEPS, getInstrument, noteFor } from '../data/instruments';
+import {
+  memo,
+  useEffect,
+  useRef,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { ROWS, STEPS, getInstrument, noteFor, type InstrumentKind } from '../data/instruments';
 import { formatSigned } from '../audio/theory';
-import { resolveNote } from '../lib/layers';
+import type { HeadStore } from '../lib/heads';
+import { resolveKind, type Feel } from '../lib/layers';
 import { stepsIn, type PatternSnapshot } from '../lib/state';
+import { SoundBar } from './SoundBar';
 
 export interface Cell {
   row: number;
   step: number;
 }
 
-interface BoardProps {
-  pattern: PatternSnapshot;
-  /** Position inside this loop, or -1. */
-  playhead: number;
-  /** First step of the bar on screen. */
-  barStart: number;
-  selection: Cell;
-  pickerRow: number | null;
+/** Every handler here must keep its identity, or the rows lose their memo. */
+export interface BoardActions {
   onTilePointerDown: (event: ReactPointerEvent<HTMLButtonElement>, row: number, step: number) => void;
   onTilePointerEnter: (row: number, step: number) => void;
-  onTilePointerLeave: (row: number, step: number) => void;
+  onTilePointerLeave: () => void;
   onTileClick: (event: ReactMouseEvent<HTMLButtonElement>, row: number, step: number) => void;
   onSelectRow: (row: number) => void;
   onNavigate: (row: number, step: number) => void;
@@ -30,390 +33,154 @@ interface BoardProps {
   onTuneTile: (row: number, step: number, direction: 1 | -1) => void;
 }
 
+interface BoardProps {
+  pattern: PatternSnapshot;
+  heads: HeadStore;
+  /** Follow your draft instead of the room. */
+  followDraft: boolean;
+  /** First step of the bar on screen. */
+  barStart: number;
+  selection: Cell;
+  /** Narrow screens: sounds across, time down. */
+  tall: boolean;
+  actions: BoardActions;
+}
+
 const BEATS = [0, 1, 2, 3];
 
-/** The note a row or tile really plays, after the key and scale are applied. */
-function heardNote(pattern: PatternSnapshot, row: number, step: number | null): string {
-  return noteFor(getInstrument(pattern.rowInstruments[row]), resolveNote(pattern, row, step).offset);
+interface RowProps {
+  row: number;
+  kind: InstrumentKind;
+  tiles: boolean[];
+  cellPitch: (number | null)[];
+  rowPitch: number;
+  muted: boolean;
+  feel: Feel;
+  barStart: number;
+  /** Selected step if this row is selected, otherwise -1. */
+  selected: number;
+  /** The one tile in the tab order. */
+  tabStop: boolean;
+  tall: boolean;
+  actions: BoardActions;
 }
 
-function pad2(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-function tileLabel(pattern: PatternSnapshot, row: number, step: number): string {
-  const inst = getInstrument(pattern.rowInstruments[row]);
-  const rowOffset = pattern.rowPitch[row];
-  const override = pattern.cellPitch[row][step];
-  const isOn = pattern.tiles[row][step];
-  const parts = [
-    stepsIn(pattern) > STEPS
-      ? `${inst.name}, bar ${Math.floor(step / STEPS) + 1}, step ${(step % STEPS) + 1}`
-      : `${inst.name}, step ${step + 1}`,
-    isOn ? 'on' : 'off',
-    `sounds ${heardNote(pattern, row, step)}`,
-  ];
-  if (rowOffset !== 0) parts.push(`instrument tune ${formatSigned(rowOffset)}`);
-  if (override !== null) parts.push(`tile tune ${formatSigned(override)}`);
-  if (pattern.rowMuted[row]) parts.push('row muted');
-  return parts.join(', ');
-}
-
-function tileClass(pattern: PatternSnapshot, playhead: number, selection: Cell, row: number, step: number): string {
-  const classes = ['tile'];
-  if (pattern.tiles[row][step]) classes.push('is-on');
-  if (pattern.cellPitch[row][step] !== null) classes.push('has-override');
-  if (playhead === step) classes.push('is-now');
-  if (selection.row === row && selection.step === step) classes.push('is-selected');
-  if (pattern.rowMuted[row]) classes.push('is-soft-muted');
-  return classes.join(' ');
-}
-
-/** Standard 16-column × 10-row board. */
-export function Board({
-  pattern,
-  playhead,
+const TileRow = memo(function TileRow({
+  row,
+  kind,
+  tiles,
+  cellPitch,
+  rowPitch,
+  muted,
+  feel,
   barStart,
-  selection,
-  pickerRow,
-  onTilePointerDown,
-  onTilePointerEnter,
-  onTilePointerLeave,
-  onTileClick,
-  onSelectRow,
-  onNavigate,
-  onOpenPicker,
-  onToggleMute,
-  onTuneTile,
-}: BoardProps) {
-  const handleTileKey = (event: ReactKeyboardEvent<HTMLButtonElement>, row: number, step: number) => {
-    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+  selected,
+  tabStop,
+  tall,
+  actions,
+}: RowProps) {
+  const inst = getInstrument(kind);
+  const heard = (step: number | null) => {
+    const offset = rowPitch + (step === null ? 0 : (cellPitch[step] ?? 0));
+    const isLast = step !== null && tiles[step] && tiles.lastIndexOf(true) === step;
+    return noteFor(inst, resolveKind(feel, kind, offset, isLast).offset);
+  };
+
+  const handleKey = (event: ReactKeyboardEvent<HTMLButtonElement>, step: number) => {
+    const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    const direction = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+    if (event.altKey && vertical) {
       event.preventDefault();
-      onTuneTile(row, step, event.key === 'ArrowUp' ? 1 : -1);
+      actions.onTuneTile(row, step, direction === 1 ? -1 : 1);
       return;
     }
     let nextRow = row;
     let nextStep = step;
-    switch (event.key) {
-      case 'ArrowLeft':
-        nextStep = Math.max(0, step - 1);
-        break;
-      case 'ArrowRight':
-        nextStep = Math.min(stepsIn(pattern) - 1, step + 1);
-        break;
-      case 'ArrowUp':
-        nextRow = Math.max(0, row - 1);
-        break;
-      case 'ArrowDown':
-        nextRow = Math.min(ROWS - 1, row + 1);
-        break;
-      case 'Home':
-        nextStep = barStart;
-        break;
-      case 'End':
-        nextStep = barStart + STEPS - 1;
-        break;
-      default:
-        return;
-    }
+    if (event.key === 'Home') nextStep = barStart;
+    else if (event.key === 'End') nextStep = barStart + STEPS - 1;
+    else if (event.key.startsWith('Arrow')) {
+      if (vertical !== tall) nextRow = Math.max(0, Math.min(ROWS - 1, row + direction));
+      else nextStep = Math.max(0, Math.min(tiles.length - 1, step + direction));
+    } else return;
     event.preventDefault();
-    onNavigate(nextRow, nextStep);
-    requestAnimationFrame(() => {
-      document.getElementById(`tile-${nextRow}-${nextStep}`)?.focus();
-    });
+    actions.onNavigate(nextRow, nextStep);
+    requestAnimationFrame(() => document.getElementById(`tile-${nextRow}-${nextStep}`)?.focus());
   };
 
+  const isCurrent = selected >= 0;
+  const baseNote = heard(null);
   return (
-    <div className="board" role="group" aria-label="Tile sequencer — instruments are rows, steps are columns">
-      <div className="stepHeader" aria-hidden="true">
-        <span className="cornerLabel">Voice</span>
-        <div className="rowCells">
-          {BEATS.map((beat) => (
-            <div className="beatGroup" key={beat}>
-              {[0, 1, 2, 3].map((offset) => {
-                const step = barStart + beat * 4 + offset;
-                return (
-                  <span
-                    key={step}
-                    className={`stepNum ${offset === 0 ? 'is-downbeat' : ''} ${playhead === step ? 'is-now' : ''}`}
-                  >
-                    {pad2((step % STEPS) + 1)}
-                  </span>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {Array.from({ length: ROWS }, (_, row) => {
-        const inst = getInstrument(pattern.rowInstruments[row]);
-        const rowOffset = pattern.rowPitch[row];
-        const tunedNote = heardNote(pattern, row, null);
-        const isPitchRow = selection.row === row;
-        const isMuted = pattern.rowMuted[row];
-        return (
-          <div
-            className={`tileRow ${isPitchRow ? 'is-current' : ''} ${isMuted ? 'is-row-muted' : ''}`}
-            key={row}
-            style={{ '--row-color': inst.color } as CSSProperties}
-          >
-            <div className="rowLabel">
-              <button
-                type="button"
-                className="rowPick"
-                data-row-pick={row}
-                onClick={(event) => onOpenPicker(row, event.currentTarget)}
-                aria-haspopup="dialog"
-                aria-expanded={pickerRow === row}
-                aria-label={`Row ${row + 1} voice: ${inst.name}${isMuted ? ', muted' : ''}. Change instrument`}
-                title={`Change row ${row + 1} voice`}
-              >
-                <span className="rowPickBody">
-                  <span className="rowName">{inst.name}</span>
-                </span>
-                <ChevronDown size={14} className="rowPickChevron" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className={`notePill ${rowOffset !== 0 ? 'is-edited' : ''}`}
-                onClick={() => onSelectRow(row)}
-                aria-pressed={isPitchRow}
-                aria-label={`Tune ${inst.name} for row ${row + 1}. Base sound ${tunedNote}${
-                  rowOffset !== 0 ? `, instrument tune ${formatSigned(rowOffset)}` : ''
-                }`}
-                title={`Tune ${inst.name}${rowOffset !== 0 ? ` (${formatSigned(rowOffset)})` : ''}`}
-              >
-                {tunedNote}
-              </button>
-              <button
-                type="button"
-                className="rowMute"
-                data-row-mute={row}
-                onClick={() => onToggleMute(row)}
-                aria-pressed={isMuted}
-                aria-label={isMuted ? `Unmute ${inst.name} on row ${row + 1}` : `Mute ${inst.name} on row ${row + 1}`}
-                title={isMuted ? 'Unmute this row' : 'Mute this row — tiles stay on'}
-              >
-                M
-              </button>
-            </div>
-
-            <div className="rowCells">
-              {BEATS.map((beat) => (
-                <div className="beatGroup" key={beat}>
-                  {[0, 1, 2, 3].map((offset) => {
-                    const step = barStart + beat * 4 + offset;
-                    const isOn = pattern.tiles[row][step];
-                    const override = pattern.cellPitch[row][step];
-                    return (
-                      <button
-                        type="button"
-                        key={step}
-                        id={`tile-${row}-${step}`}
-                        data-tile
-                        data-row={row}
-                        data-step={step}
-                        className={tileClass(pattern, playhead, selection, row, step)}
-                        aria-pressed={isOn}
-                        aria-label={tileLabel(pattern, row, step)}
-                        tabIndex={selection.row === row && selection.step === step ? 0 : -1}
-                        onPointerDown={(event) => onTilePointerDown(event, row, step)}
-                        onPointerEnter={() => onTilePointerEnter(row, step)}
-                        onPointerLeave={() => onTilePointerLeave(row, step)}
-                        onContextMenu={(event) => event.preventDefault()}
-                        onClick={(event) => onTileClick(event, row, step)}
-                        onKeyDown={(event) => handleTileKey(event, row, step)}
-                      >
-                        {isOn && override !== null && (
-                          <span className="tileNote" aria-hidden="true">
-                            {heardNote(pattern, row, step).replace(' kHz', 'k').replace(' Hz', '')}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Compact 10-column × 16-row board for narrow screens. */
-export function TransposedBoard({
-  pattern,
-  playhead,
-  barStart,
-  selection,
-  pickerRow,
-  onTilePointerDown,
-  onTilePointerEnter,
-  onTilePointerLeave,
-  onTileClick,
-  onSelectRow,
-  onNavigate,
-  onOpenPicker,
-  onToggleMute,
-  onTuneTile,
-}: BoardProps) {
-  const handleTileKey = (event: ReactKeyboardEvent<HTMLButtonElement>, row: number, step: number) => {
-    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      event.preventDefault();
-      onTuneTile(row, step, event.key === 'ArrowUp' ? 1 : -1);
-      return;
-    }
-    let nextRow = row;
-    let nextStep = step;
-    switch (event.key) {
-      case 'ArrowLeft':
-        nextRow = Math.max(0, row - 1);
-        break;
-      case 'ArrowRight':
-        nextRow = Math.min(ROWS - 1, row + 1);
-        break;
-      case 'ArrowUp':
-        nextStep = Math.max(0, step - 1);
-        break;
-      case 'ArrowDown':
-        nextStep = Math.min(stepsIn(pattern) - 1, step + 1);
-        break;
-      case 'Home':
-        nextStep = barStart;
-        break;
-      case 'End':
-        nextStep = barStart + STEPS - 1;
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-    onNavigate(nextRow, nextStep);
-    requestAnimationFrame(() => {
-      document.getElementById(`tile-${nextRow}-${nextStep}`)?.focus();
-    });
-  };
-
-  const selectedRow = selection.row;
-  const selectedInst = getInstrument(pattern.rowInstruments[selectedRow]);
-  const selectedMuted = pattern.rowMuted[selectedRow];
-  const selectedOffset = pattern.rowPitch[selectedRow];
-  const selectedNote = heardNote(pattern, selectedRow, null);
-
-  return (
-    <div className="board board-t" role="group" aria-label="Tile sequencer — instruments are columns, steps are rows">
-      <div className="rowInspector" style={{ '--row-color': selectedInst.color } as CSSProperties}>
+    <div
+      className={`tileRow ${isCurrent ? 'is-current' : ''} ${muted ? 'is-row-muted' : ''}`}
+      style={{ '--row-color': inst.color } as CSSProperties}
+    >
+      <div className="rowLabel">
         <button
           type="button"
-          className="inspPick"
-          data-inspector-pick
-          onClick={(event) => onOpenPicker(selectedRow, event.currentTarget)}
-          aria-haspopup="dialog"
-          aria-expanded={pickerRow === selectedRow}
-          aria-label={`Row ${selectedRow + 1} voice: ${selectedInst.name}${selectedMuted ? ', muted' : ''}. Change instrument`}
+          className="rowPick"
+          onClick={(event) => (tall ? actions.onSelectRow(row) : actions.onOpenPicker(row, event.currentTarget))}
+          aria-haspopup={tall ? undefined : 'dialog'}
+          aria-pressed={tall ? isCurrent : undefined}
+          aria-label={tall ? `Select ${inst.name}, row ${row + 1}` : `Row ${row + 1}: ${inst.name}${muted ? ', muted' : ''}. Change sound`}
+          title={tall ? inst.name : 'Change sound'}
         >
-          <span className="inspName">{selectedInst.name}</span>
-          <ChevronDown size={15} className="rowPickChevron" aria-hidden="true" />
+          <span className="rowName">{tall ? inst.short : inst.name}</span>
         </button>
-        <span
-          className={`notePill inspNote ${selectedOffset !== 0 ? 'is-edited' : ''}`}
-          title={`Base sound ${selectedNote}`}
-        >
-          {selectedNote}
-        </span>
-        <button
-          type="button"
-          className="rowMute inspMute"
-          data-inspector-mute
-          onClick={() => onToggleMute(selectedRow)}
-          aria-pressed={selectedMuted}
-          aria-label={selectedMuted ? `Unmute ${selectedInst.name} on row ${selectedRow + 1}` : `Mute ${selectedInst.name} on row ${selectedRow + 1}`}
-          title={selectedMuted ? 'Unmute this row' : 'Mute this row — tiles stay on'}
-        >
-          M
-        </button>
+        {!tall && (
+          <>
+            <button
+              type="button"
+              className={`rowNote ${rowPitch !== 0 ? 'is-edited' : ''}`}
+              onClick={() => actions.onSelectRow(row)}
+              aria-pressed={isCurrent}
+              aria-label={`Tune ${inst.name}. Sounds ${baseNote}${rowPitch !== 0 ? `, tuned ${formatSigned(rowPitch)}` : ''}`}
+              title="Select to tune"
+            >
+              {baseNote}
+            </button>
+            <button
+              type="button"
+              className="rowMute"
+              onClick={() => actions.onToggleMute(row)}
+              aria-pressed={muted}
+              aria-label={`Mute ${inst.name}, row ${row + 1}`}
+              title={muted ? 'Unmute' : 'Mute. Tiles stay on'}
+            >
+              M
+            </button>
+          </>
+        )}
       </div>
 
-      <div className="tHead">
-        <span className="tCorner">Step</span>
-        <div className="tHeadCells">
-          {Array.from({ length: ROWS }, (_, row) => {
-            const inst = getInstrument(pattern.rowInstruments[row]);
-            const rowOffset = pattern.rowPitch[row];
-            const muted = pattern.rowMuted[row];
-            const tunedNote = heardNote(pattern, row, null).replace(' kHz', 'k').replace(' Hz', '');
-            return (
-              <button
-                type="button"
-                key={row}
-                data-head-row={row}
-                style={{ '--row-color': inst.color } as CSSProperties}
-                className={`tHeadBtn ${selection.row === row ? 'is-current' : ''} ${rowOffset !== 0 ? 'is-edited' : ''} ${
-                  muted ? 'is-muted' : ''
-                }`}
-                onClick={() => onSelectRow(row)}
-                aria-pressed={selection.row === row}
-                aria-label={`Select ${inst.name} on row ${row + 1} for tuning. Base sound ${heardNote(pattern, row, null)}${
-                  rowOffset !== 0 ? `, instrument tune ${formatSigned(rowOffset)}` : ''
-                }${muted ? ', muted' : ''}`}
-                title={`${inst.name}${muted ? ' (muted)' : ''} · ${tunedNote}`}
-              >
-                <span className="tHeadCode">{inst.short}</span>
-                <span className="tHeadNote">{tunedNote}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="tBeats">
+      <div className="rowCells">
         {BEATS.map((beat) => (
-          <div className="tBeatGroup" key={beat}>
-            {[0, 1, 2, 3].map((offset) => {
-              const step = barStart + beat * 4 + offset;
+          <div className="beatGroup" key={beat}>
+            {BEATS.map((part) => {
+              const step = barStart + beat * 4 + part;
+              const isOn = tiles[step];
+              const tuned = cellPitch[step];
+              const place = tiles.length > STEPS ? `bar ${Math.floor(step / STEPS) + 1}, step ${(step % STEPS) + 1}` : `step ${step + 1}`;
               return (
-                <div className={`tStepRow ${playhead === step ? 'is-now' : ''}`} key={step}>
-                  <span className={`tStepNum ${offset === 0 ? 'is-downbeat' : ''} ${playhead === step ? 'is-now' : ''}`}>
-                    {pad2((step % STEPS) + 1)}
-                  </span>
-                  <div className="tCells">
-                    {Array.from({ length: ROWS }, (_, row) => {
-                      const inst = getInstrument(pattern.rowInstruments[row]);
-                      const isOn = pattern.tiles[row][step];
-                      const override = pattern.cellPitch[row][step];
-                      return (
-                        <button
-                          type="button"
-                          key={row}
-                          id={`tile-${row}-${step}`}
-                          data-tile
-                          data-row={row}
-                          data-step={step}
-                          style={{ '--row-color': inst.color } as CSSProperties}
-                          className={tileClass(pattern, playhead, selection, row, step)}
-                          aria-pressed={isOn}
-                          aria-label={tileLabel(pattern, row, step)}
-                          tabIndex={selection.row === row && selection.step === step ? 0 : -1}
-                          onPointerDown={(event) => onTilePointerDown(event, row, step)}
-                          onPointerEnter={() => onTilePointerEnter(row, step)}
-                          onPointerLeave={() => onTilePointerLeave(row, step)}
-                          onContextMenu={(event) => event.preventDefault()}
-                        onClick={(event) => onTileClick(event, row, step)}
-                          onKeyDown={(event) => handleTileKey(event, row, step)}
-                        >
-                          {isOn && override !== null && (
-                            <span className="tileNote" aria-hidden="true">
-                              {heardNote(pattern, row, step).replace(' kHz', 'k').replace(' Hz', '')}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  key={step}
+                  id={`tile-${row}-${step}`}
+                  data-tile
+                  data-row={row}
+                  data-step={step}
+                  className={`tile ${isOn ? 'is-on' : ''} ${selected === step ? 'is-selected' : ''}`}
+                  aria-pressed={isOn}
+                  aria-label={`${inst.name}, ${place}, ${isOn ? 'on' : 'off'}, sounds ${heard(step)}`}
+                  tabIndex={tabStop && selected === step ? 0 : -1}
+                  onPointerDown={(event) => actions.onTilePointerDown(event, row, step)}
+                  onPointerEnter={() => actions.onTilePointerEnter(row, step)}
+                  onPointerLeave={actions.onTilePointerLeave}
+                  onContextMenu={(event) => event.preventDefault()}
+                  onClick={(event) => actions.onTileClick(event, row, step)}
+                  onKeyDown={(event) => handleKey(event, step)}
+                >
+                  {isOn && tuned !== null && <span aria-hidden="true">{heard(step)}</span>}
+                </button>
               );
             })}
           </div>
@@ -421,4 +188,92 @@ export function TransposedBoard({
       </div>
     </div>
   );
+});
+
+export function Board({ pattern, heads, followDraft, barStart, selection, tall, actions }: BoardProps) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const loop = stepsIn(pattern);
+
+  // The moving column is painted straight onto the page. React never hears about it.
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    let lit: Element[] = [];
+    let shown = -1;
+    const paint = () => {
+      const { playhead, live } = heads.get();
+      const head = followDraft ? playhead : live;
+      const step = head < 0 ? -1 : head % loop;
+      if (step === shown) return;
+      shown = step;
+      lit.forEach((cell) => cell.removeAttribute('data-now'));
+      lit = step < 0 ? [] : Array.from(grid.querySelectorAll(`[data-step="${step}"]`));
+      lit.forEach((cell) => cell.setAttribute('data-now', ''));
+    };
+    paint();
+    const unsubscribe = heads.subscribe(paint);
+    return () => {
+      unsubscribe();
+      lit.forEach((cell) => cell.removeAttribute('data-now'));
+    };
+  }, [barStart, followDraft, heads, loop]);
+
+  const feel = useFeel(pattern);
+  const row = selection.row;
+  return (
+    <div className={`tray board ${tall ? 'is-tall' : ''}`} role="group" aria-label="Beat tiles">
+      {tall && (
+        <SoundBar
+          kind={pattern.rowInstruments[row]}
+          note={noteFor(getInstrument(pattern.rowInstruments[row]), resolveKind(feel, pattern.rowInstruments[row], pattern.rowPitch[row]).offset)}
+          muted={pattern.rowMuted[row]}
+          onOpenPicker={(anchor) => actions.onOpenPicker(row, anchor)}
+          onToggleMute={() => actions.onToggleMute(row)}
+        />
+      )}
+      <div className="boardGrid" ref={gridRef}>
+        <div className="stepHeader" aria-hidden="true">
+          <span />
+          <div className="rowCells">
+            {BEATS.map((beat) => (
+              <div className="beatGroup" key={beat}>
+                {BEATS.map((part) => {
+                  const step = barStart + beat * 4 + part;
+                  return (
+                    <span key={step} data-step={step} className={part === 0 ? 'is-downbeat' : ''}>
+                      {(step % STEPS) + 1}
+                    </span>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+        {pattern.rowInstruments.map((kind, index) => (
+          <TileRow
+            key={index}
+            row={index}
+            kind={kind}
+            tiles={pattern.tiles[index]}
+            cellPitch={pattern.cellPitch[index]}
+            rowPitch={pattern.rowPitch[index]}
+            muted={pattern.rowMuted[index]}
+            feel={feel}
+            barStart={barStart}
+            selected={row === index ? selection.step : -1}
+            tabStop={row === index}
+            tall={tall}
+            actions={actions}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Key, scale and chord as one stable object, so rows only redraw when one of them changes. */
+export function useFeel({ key, scale, chord }: Feel): Feel {
+  const ref = useRef<Feel>({ key, scale, chord });
+  if (ref.current.key !== key || ref.current.scale !== scale || ref.current.chord !== chord) ref.current = { key, scale, chord };
+  return ref.current;
 }

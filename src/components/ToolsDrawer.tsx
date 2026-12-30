@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Ear, EarOff, Eraser, Headphones, Maximize, Minimize, Redo2, Share2, Undo2, X } from 'lucide-react';
+import { CircleHelp, Ear, EarOff, Eraser, Headphones, Maximize, Minimize, Redo2, Share2, Undo2, X } from 'lucide-react';
 
 interface ToolsDrawerProps {
   canUndo: boolean;
@@ -13,6 +13,9 @@ interface ToolsDrawerProps {
   onHoverToggle: () => void;
   onShare: () => void;
   onOpenCue: () => void;
+  onOpenGuide: () => void;
+  /** The page being edited decides what Clear clears. */
+  clearing: 'tiles' | 'layers';
   isFullscreen: boolean;
   onFullscreen: () => void;
   onClose: () => void;
@@ -30,6 +33,8 @@ export function ToolsDrawer({
   onHoverToggle,
   onShare,
   onOpenCue,
+  onOpenGuide,
+  clearing,
   isFullscreen,
   onFullscreen,
   onClose,
@@ -118,7 +123,7 @@ export function ToolsDrawer({
           </span>
           <span className="toolText">
             <strong>Share loop</strong>
-            <small>Copy a link with tiles, voices and tuning</small>
+            <small>Copy a link with your tiles, layers and tuning</small>
           </span>
         </button>
 
@@ -129,6 +134,16 @@ export function ToolsDrawer({
           <span className="toolText">
             <strong>Headphone cue</strong>
             <small>Hear edits before the room does</small>
+          </span>
+        </button>
+
+        <button type="button" className="toolLine" onClick={onOpenGuide}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <CircleHelp size={17} />
+          </span>
+          <span className="toolText">
+            <strong>How it works</strong>
+            <small>The moves and the keyboard shortcuts (?)</small>
           </span>
         </button>
 
@@ -149,8 +164,8 @@ export function ToolsDrawer({
             <Eraser size={17} />
           </span>
           <span className="toolText">
-            <strong>Clear tiles</strong>
-            <small>Keeps voices and tuning — Undo restores</small>
+            <strong>Clear {clearing}</strong>
+            <small>Keeps your sounds. Undo brings it back</small>
           </span>
         </button>
 
@@ -180,15 +195,7 @@ export function ToolsDrawer({
           </p>
         </div>
 
-        <div className="drawerFoot">
-          <span>
-            <kbd>Space</kbd> play / pause
-          </span>
-          <span>
-            <kbd>M</kbd> mute master
-          </span>
-          <span>Loops autosave on this device.</span>
-        </div>
+        <p className="drawerFoot">Your loop and pads save on this device by themselves.</p>
       </aside>
     </div>
   );

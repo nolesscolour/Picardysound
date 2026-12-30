@@ -55,10 +55,10 @@ export const CATEGORY_LABELS: Record<InstrumentCategory, string> = {
 
 /** Colour means the kind of sound, and nothing else in the interface uses these. */
 export const FAMILY_COLORS = {
-  drums: '#f2ad4e',
-  bass: '#f0604f',
-  keys: '#8f98ff',
-  texture: '#5ecab5',
+  drums: '#efb26c',
+  bass: '#ec7059',
+  keys: '#a3abf5',
+  texture: '#7dcdb9',
 } as const;
 
 export const INSTRUMENTS: Instrument[] = [
@@ -353,9 +353,10 @@ export function baseNoteLabel(inst: Instrument): string {
   return inst.pitched && inst.baseMidi !== undefined ? midiToName(inst.baseMidi) : formatHz(inst.baseCutoff ?? 0);
 }
 
+/** A note name, or how far a drum is tuned from its original. */
 export function noteFor(inst: Instrument, offset: number): string {
   if (inst.pitched && inst.baseMidi !== undefined) return midiToName(inst.baseMidi + offset);
-  return formatHz(cutoffFor(inst, offset));
+  return formatSigned(offset);
 }
 
 export function cutoffFor(inst: Instrument, offset: number): number {

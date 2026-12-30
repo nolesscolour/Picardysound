@@ -17,6 +17,7 @@ import {
   type PatternSnapshot,
 } from './state';
 import { DEFAULT_BPM, DEFAULT_ROW_INSTRUMENTS, INSTRUMENTS, ROWS, STEPS } from '../data/instruments';
+import { createLanes } from './lanes';
 import { SHUFFLE_TEMPOS } from '../data/shuffle';
 
 function toToken(bytes: number[]): string {
@@ -40,6 +41,7 @@ function baseShareBytes(): number[] {
     1, // override count, two bytes
     0,
     ...Array<number>(3).fill(12),
+    0, // layers
   ];
 }
 
@@ -104,6 +106,26 @@ describe('share codec', () => {
         expect(decodeShare(toToken(legacy))).toBeNull();
   });
 
+  it('opens links made before layers existed', () => {
+    const decoded = decodeShare('A2I8AgMDAg8MDAwMDAwMDAwREQAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAECBAUGBwkPEAAAAQACAgg')!;
+    expect([decoded.bpm, decoded.swing, decoded.key, decoded.scale, decoded.chord]).toEqual([98, 60, 2, 'dorian', 'picardy']);
+    expect(decoded.tiles[0]).toHaveLength(32);
+    expect([decoded.rowPitch[0], decoded.cellPitch[2][2]]).toEqual([3, -4]);
+    expect(decoded.lanes).toEqual(createLanes());
+  });
+
+  it('carries layers, and rejects overlapping or overlong notes', () => {
+    const lanes = createLanes();
+    lanes[3] = { kind: 'bells', pitch: -7, muted: true, notes: [{ start: 0, length: 6, offset: 2 }, { start: 6, length: 10, offset: -12 }] };
+    const base = patternFromSteps([[0]], 100, { lanes });
+    expect(decodeShare(encodeShare(base))).toEqual(base);
+    const withNotes = (notes: number[][]) =>
+      toToken([...baseShareBytes().slice(0, shareHeaderBytes(1)), 0, 0, 13, 1, 0, 0, 12, 0, notes.length, ...notes.flat()]);
+    expect(decodeShare(withNotes([[0, 4, 12]]))).not.toBeNull();
+    expect(decodeShare(withNotes([[0, 4, 12], [2, 4, 12]]))).toBeNull();
+    expect(decodeShare(withNotes([[12, 5, 12]]))).toBeNull();
+  });
+
   it('never encodes zero-valued tile overrides', () => {
     const base = patternFromSteps([[0, 1, 2]], 76);
     const clean = encodeShare(base);
@@ -117,8 +139,8 @@ describe('share codec', () => {
 
   it('rejects unknown voices, stray mute bits, bad overrides and wrong lengths', () => {
     const header = shareHeaderBytes(1);
-    expect(baseShareBytes()).toHaveLength(header + 3);
-    expect(decodeShare(toToken([...baseShareBytes().slice(0, header), 0, 0, 13]))).not.toBeNull();
+    expect(baseShareBytes()).toHaveLength(header + 4);
+    expect(decodeShare(toToken([...baseShareBytes().slice(0, header), 0, 0, 13, 0]))).not.toBeNull();
 
     const badVoice = baseShareBytes();
     badVoice[37] = INSTRUMENTS.length;

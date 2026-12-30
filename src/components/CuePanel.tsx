@@ -11,7 +11,7 @@ import {
   requestOutputs,
   type OutputDevice,
 } from '../audio/outputs';
-import { BarSlider } from './BarSlider';
+import { Slider } from './Slider';
 import type { CueApi } from '../hooks/useCue';
 
 interface CuePanelProps {
@@ -175,7 +175,7 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
                 Test headphones
               </button>
             </div>
-            <BarSlider
+            <Slider
               label="Headphone volume"
               valueText={`${Math.round(cue.volume * 100)}%`}
               value={Math.round(cue.volume * 100)}
@@ -185,7 +185,7 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
             />
             {cue.mode === 'devices' && (
               <>
-                <BarSlider
+                <Slider
                   label="Timing"
                   valueText={
                     cue.syncMs === 0
@@ -197,9 +197,8 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
                   value={cue.syncMs}
                   min={-MAX_SYNC_MS}
                   max={MAX_SYNC_MS}
-                  step={5}
-                  origin={0}
-                  onChange={cue.setSyncMs}
+                  rest={0}
+                  onChange={(ms) => cue.setSyncMs(Math.round(ms / 5) * 5)}
                 />
                 <p className="cueHint">Play the loop and listen to both. If the headphones are late, move right until they line up.</p>
               </>

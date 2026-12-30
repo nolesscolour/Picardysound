@@ -37,6 +37,7 @@ export const KEY_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 
 const MINOR_SEVENTH = [0, 3, 7, 10];
 const MAJOR_TRIAD = [0, 4, 7, 12];
 
+const mod7 = (value: number) => ((value % 7) + 7) % 7;
 const mod12 = (value: number) => ((value % 12) + 12) % 12;
 
 function scaleOf(id: ScaleId): Scale {
@@ -64,6 +65,14 @@ export function snapToScale(midi: number, key: number, scale: ScaleId): number {
   const { notes } = scaleOf(scale);
   if (notes.length === 0) return midi;
   return nearest(midi, notes.map((note) => mod12(note + key)));
+}
+
+/** Climb or descend by whole scale notes from the scale note nearest `midi`. With no scale set, minor is assumed. */
+export function stepInScale(midi: number, key: number, scale: ScaleId, degrees: number): number {
+  const parent = scale === 'free' ? MINOR : scaleOf(scale).parent;
+  const from = nearest(midi, parent.map((note) => mod12(note + key)));
+  const index = parent.indexOf(mod12(from - key)) + degrees;
+  return from - mod12(from - key) + 12 * Math.floor(index / 7) + parent[mod7(index)];
 }
 
 /** Seventh chord on `root` using only notes from the scale, as semitones above the root. */

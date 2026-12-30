@@ -1,12 +1,26 @@
-import { memo } from 'react';
-import { ROWS, STEPS, getInstrument } from '../data/instruments';
+import { memo, useSyncExternalStore, type CSSProperties } from 'react';
+import { ROWS, getInstrument } from '../data/instruments';
 import { barsIn, stepsIn, type PatternSnapshot } from '../lib/state';
-import { Lettering } from './Lettering';
+import { LANES } from '../lib/lanes';
+import type { HeadStore } from '../lib/heads';
 
 const LoopMap = memo(function LoopMap({ pattern }: { pattern: PatternSnapshot }) {
   const steps = stepsIn(pattern);
   return (
     <svg className="loopMap" viewBox={`0 0 ${steps} ${ROWS}`} preserveAspectRatio="none" aria-hidden="true">
+      {pattern.lanes.map((lane, index) =>
+        lane.notes.map((note) => (
+          <rect
+            key={`${index}-${note.start}`}
+            x={note.start + 0.1}
+            y={(index / LANES) * ROWS}
+            width={note.length - 0.2}
+            height={(ROWS / LANES) * 0.8}
+            fill={getInstrument(lane.kind).color}
+            opacity={lane.muted ? 0.12 : 0.38}
+          />
+        )),
+      )}
       {pattern.tiles.map((cells, row) =>
         cells.map((on, step) =>
           on ? (
@@ -26,9 +40,24 @@ const LoopMap = memo(function LoopMap({ pattern }: { pattern: PatternSnapshot })
   );
 });
 
-function Playhead({ steps, playhead }: { steps: number; playhead: number }) {
-  if (playhead < 0) return null;
-  return <span className="loopHead" style={{ left: `${((playhead % steps) / steps) * 100}%`, width: `${100 / steps}%` }} />;
+/** These two are the only parts of the app that redraw on every step. */
+function Playhead({ heads, live, steps }: { heads: HeadStore; live: boolean; steps: number }) {
+  const head = useSyncExternalStore(heads.subscribe, () => (live ? heads.get().live : heads.get().playhead));
+  if (head < 0) return null;
+  return <span className="loopHead" style={{ transform: `translateX(${((head % steps) / steps) * 100}%)`, '--steps': steps } as CSSProperties} />;
+}
+
+function Position({ heads, live, steps }: { heads: HeadStore; live: boolean; steps: number }) {
+  const beat = useSyncExternalStore(heads.subscribe, () => {
+    const head = live ? heads.get().live : heads.get().playhead;
+    return Math.floor((head < 0 ? 0 : head % steps) / 4);
+  });
+  return (
+    <span className="screenReadout">
+      {Math.floor(beat / 4) + 1}.{(beat % 4) + 1}
+      <small>Bar</small>
+    </span>
+  );
 }
 
 interface LoopScreenProps {
@@ -36,64 +65,66 @@ interface LoopScreenProps {
   pattern: PatternSnapshot;
   /** What the room hears while cue is on, otherwise null. */
   live: PatternSnapshot | null;
-  /** Steps since the loop started, or -1. */
-  playhead: number;
-  livePlayhead: number;
-  currentBar: number;
+  heads: HeadStore;
+  /** Bar on the board, or null when the page shows the whole loop. */
+  currentBar: number | null;
   muted: boolean;
   onSelectBar: (bar: number) => void;
 }
 
-/** The whole loop at a glance. Each bar is a button; with cue on, the room gets its own line. */
-export function LoopScreen({ pattern, live, playhead, livePlayhead, currentBar, muted, onSelectBar }: LoopScreenProps) {
+/** The whole loop at a glance, held layers behind the tiles. With cue on, the room gets its own line. */
+export const LoopScreen = memo(function LoopScreen({ pattern, live, heads, currentBar, muted, onSelectBar }: LoopScreenProps) {
   const steps = stepsIn(pattern);
   const bars = barsIn(pattern);
-  const local = playhead < 0 ? 0 : playhead % steps;
-  const position = `${Math.floor(local / STEPS) + 1}.${String((local % STEPS) + 1).padStart(2, '0')}`;
   return (
-    <section className={`screen ${live ? 'has-live' : ''}`} aria-label="Loop overview">
-      <div className="lanes">
+    <section className="screen" aria-label="Loop overview">
+      <div className="screenLines">
         {live && (
-          <div className="lane is-live">
-            <span className="laneName">Room</span>
-            <div className="laneBody">
+          <div className="screenLine">
+            <span>Room</span>
+            <div className="screenBody">
               <LoopMap pattern={live} />
-              <Playhead steps={stepsIn(live)} playhead={livePlayhead} />
+              <Playhead heads={heads} live steps={stepsIn(live)} />
             </div>
           </div>
         )}
-        <div className="lane">
-          <span className="laneName">{live ? 'You' : 'Loop'}</span>
-          <div className="laneBody">
+        <div className="screenLine">
+          {live && <span>You</span>}
+          <div className="screenBody">
             <LoopMap pattern={pattern} />
-            <Playhead steps={steps} playhead={playhead} />
-            <div className="laneBars" role="group" aria-label="Bar to edit">
-              {Array.from({ length: bars }, (_, bar) => (
-                <button
-                  type="button"
-                  key={bar}
-                  aria-pressed={bars > 1 ? currentBar === bar : undefined}
-                  aria-label={`Edit bar ${bar + 1}`}
-                  disabled={bars === 1}
-                  onClick={() => onSelectBar(bar)}
-                >
-                  {bars > 1 && <span>{bar + 1}</span>}
-                </button>
-              ))}
-            </div>
+            <Playhead heads={heads} live={!live} steps={steps} />
+            {bars > 1 && currentBar !== null && (
+              <div className="screenBars" role="group" aria-label="Bar to edit">
+                {Array.from({ length: bars }, (_, bar) => (
+                  <button
+                    type="button"
+                    key={bar}
+                    aria-pressed={currentBar === bar}
+                    aria-label={`Edit bar ${bar + 1}`}
+                    onClick={() => onSelectBar(bar)}
+                  >
+                    <span>{bar + 1}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
       <div className="screenReadouts" aria-hidden="true">
-        <span className="screenReadout">
-          <Lettering text={String((live ?? pattern).bpm)} />
-          <small>BPM</small>
-        </span>
-        <span className="screenReadout">
-          <Lettering text={position} />
-          <small className={muted ? 'is-warning' : ''}>{muted ? 'Room muted' : 'Bar'}</small>
-        </span>
+        {muted ? (
+          <span className="screenReadout is-warning">
+            Muted
+            <small>Room</small>
+          </span>
+        ) : (
+          <span className="screenReadout">
+            {(live ?? pattern).bpm}
+            <small>BPM</small>
+          </span>
+        )}
+        <Position heads={heads} live={!live} steps={steps} />
       </div>
     </section>
   );
-}
+});

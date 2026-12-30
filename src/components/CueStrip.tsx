@@ -20,7 +20,7 @@ export function CueStrip({ cue, draftBpm, isPlaying, rowName, onRevert, onOpenPa
         : 'The room and headphones match';
   return (
     <div className="cueStrip" role="group" aria-label="Headphone cue">
-      <span className="cueStatus" role="status">
+      <span className={`cueStatus ${cue.headphonesLost ? 'is-alert' : ''}`} role="status">
         {status}
       </span>
       {cue.headphonesLost && (
@@ -32,7 +32,7 @@ export function CueStrip({ cue, draftBpm, isPlaying, rowName, onRevert, onOpenPa
         Solo {rowName}
       </button>
       <button type="button" className="key hasText" disabled={!cue.isDirty} onClick={onRevert}>
-        Undo to live
+        Match room
       </button>
       <button
         type="button"

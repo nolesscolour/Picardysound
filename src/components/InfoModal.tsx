@@ -16,15 +16,19 @@ const MOVES = [
   },
   {
     title: 'Swap sounds',
-    body: 'Press a name at the start of a row to pick another sound. Colour shows the kind: drums, bass, keys or texture. M mutes the row and keeps its tiles.',
+    body: 'Press a name at the start of a row to pick another sound. Colour shows the kind: drums, bass, keys or texture. M mutes a row and keeps its tiles.',
   },
   {
-    title: 'Play it by hand',
-    body: 'Open Pads and tap along, or use keys 1 to 0. Press Record and your taps land on the board, snapped to the nearest step.',
+    title: 'Hold a sound under the beat',
+    body: 'Open Layers and drag along a line. The sound lasts as long as the bar you draw. Drag its end to stretch it, its middle to move it, or up and down to change the note. The tiles keep playing on top.',
+  },
+  {
+    title: 'Play the pads',
+    body: 'Open Pads and tap. Switch to Tune and drag a pad to change its note, or spread one sound over all 16. Repeat rolls a held pad in time. Record writes your hits onto the tiles.',
   },
   {
     title: 'Perform it',
-    body: 'In Perform, hold a loop key to repeat a moment. Let go and the beat carries on where it would have been. Hold Echo, Space, No bass or Grit on top.',
+    body: 'In Effects, hold a loop key to repeat a moment. Let go and the beat carries on where it would have been. Hold Build and release it for a drop. Amount sets how strong effects are.',
   },
   {
     title: 'Cue, then drop',
@@ -34,18 +38,20 @@ const MOVES = [
 
 const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['Space'], label: 'Play / pause' },
-  { keys: ['←', '→', '↑', '↓'], label: 'Move through tiles' },
-  { keys: ['Enter'], label: 'Toggle focused tile' },
-  { keys: ['1', '0'], label: 'Play pads' },
-  { keys: ['Alt', '↑ ↓'], label: 'Tune focused tile' },
-  { keys: ['Shift', 'Click'], label: 'Select a tile without toggling' },
-  { keys: ['⌘/Ctrl', 'Z'], label: 'Undo' },
-  { keys: ['⌘/Ctrl', '⇧', 'Z'], label: 'Redo' },
-  { keys: ['M'], label: 'Mute / unmute master' },
-  { keys: ['D'], label: 'Drop edits to the room (cue on)' },
+  { keys: ['H'], label: 'Hide or show the controls' },
+  { keys: ['Q – P'], label: 'Hold for effects' },
+  { keys: ['Z – B'], label: 'Hold to loop a moment' },
+  { keys: ['1–4', 'to', 'Z–V'], label: 'Play pads, on the Pads page' },
+  { keys: ['←', '→', '↑', '↓'], label: 'Move through tiles, or move a held note' },
+  { keys: ['Enter'], label: 'Turn a tile on or off' },
+  { keys: ['Alt', '↑ ↓'], label: 'Tune a tile' },
+  { keys: ['Shift', '← →'], label: 'Stretch a held note' },
+  { keys: ['Delete'], label: 'Delete a held note' },
+  { keys: ['Shift', 'Click'], label: 'Select a tile without switching it' },
+  { keys: ['⌘/Ctrl', 'Z'], label: 'Undo. Add Shift to redo' },
+  { keys: ['M'], label: 'Mute the room' },
+  { keys: ['D'], label: 'Drop your edits, with cue on' },
   { keys: ['F'], label: 'Full screen' },
-  { keys: ['?'], label: 'Open this guide' },
-  { keys: ['Esc'], label: 'Close dialogs' },
 ];
 
 export function InfoModal({ onClose }: InfoModalProps) {
@@ -118,7 +124,7 @@ export function InfoModal({ onClose }: InfoModalProps) {
         </div>
 
         <div className="shortcutBlock">
-          <span className="modLabel">Keyboard</span>
+          <h3>Keyboard</h3>
           <div className="shortcutGrid">
             {SHORTCUTS.map((shortcut) => (
               <span className="shortcutItem" key={shortcut.label}>
@@ -134,9 +140,9 @@ export function InfoModal({ onClose }: InfoModalProps) {
         </div>
 
         <div className="modalFoot">
-          <p>Picardysound saves your loop, row voices and settings on this device automatically. Nothing leaves your browser.</p>
+          <p>Everything saves on this device by itself. Nothing leaves your browser unless you share a link.</p>
           <button type="button" className="key hasText is-bone" onClick={onClose}>
-            Back to the tiles
+            Make a beat
           </button>
         </div>
       </div>

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioEngine } from '../audio/engine';
 import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
-import { cellNote, cueCellNote, layersHaveSound, swingDelay, type PlaybackLayers } from '../lib/layers';
+import { LanePlayer } from '../audio/lanePlayer';
+import { STOPPED, createHeadStore, type HeadStore } from '../lib/heads';
+import { cellNote, cueCellNote, cueLaneNote, laneNote, layersHaveSound, swingDelay, type PlaybackLayers } from '../lib/layers';
 import { rollStep, type Roll } from '../lib/roll';
 import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
@@ -13,6 +15,7 @@ interface VisualEvent {
   /** Step the room played, which differs while a zone is looping. */
   liveStep: number;
   time: number;
+  stepDur: number;
 }
 
 interface SequencerOptions {
@@ -31,10 +34,8 @@ interface SequencerOptions {
 
 export interface SequencerApi {
   isPlaying: boolean;
-  /** Steps since the loop started, not wrapped to the loop length. -1 when stopped. */
-  playhead: number;
-  /** Same, but following any looped zone in the room. */
-  livePlayhead: number;
+  /** Where playback is. Subscribe to it; it never redraws React by itself. */
+  heads: HeadStore;
   /** Step closest to what you are hearing now, or null when stopped. */
   nearestStep: () => number | null;
   /** Start from step 0 (restarts if already playing). Returns true if playback started. */
@@ -76,7 +77,8 @@ function velocityFor(inst: Instrument, step: number): number {
 export function useSequencer(options: SequencerOptions): SequencerApi {
   const engine = getAudioEngine();
   const [isPlaying, setIsPlaying] = useState(false);
-  const [heads, setHeads] = useState({ playhead: -1, livePlayhead: -1 });
+  const [heads] = useState(createHeadStore);
+  const [held] = useState(() => ({ live: new LanePlayer(engine, 'live'), cue: new LanePlayer(engine, 'cue') }));
 
   const optionsRef = useRef(options);
   useEffect(() => {
@@ -133,11 +135,17 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
         }
       }
 
-      queueRef.current.push({ step, liveStep, time });
+      held.live.sync((lane) => laneNote(layers.live, lane, liveStep), time + swingDelay(step, stepDur, layers.live.swing));
+      held.cue.sync(
+        (lane) => cueLaneNote(layers, lane, step),
+        time + swingDelay(step, stepDur, (layers.cue ?? layers.live).swing),
+      );
+
+      queueRef.current.push({ step, liveStep, time, stepDur });
       if (queueRef.current.length > 16) queueRef.current.splice(0, queueRef.current.length - 16);
       return stepDur;
     });
-  }, [engine]);
+  }, [engine, held]);
 
   const stopTicker = useCallback(() => {
     cancelTickerRef.current?.();
@@ -160,9 +168,9 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     while (queueRef.current.length > 0 && queueRef.current[0].time <= now + 0.022) {
       latest = queueRef.current.shift();
     }
-    if (latest) setHeads({ playhead: latest.step, livePlayhead: latest.liveStep });
+    if (latest) heads.set({ playhead: latest.step, live: latest.liveStep, stepDur: latest.stepDur });
     rafRef.current = requestAnimationFrame(animate);
-  }, [engine]);
+  }, [engine, heads]);
 
   const beginPlaying = useCallback(() => {
     const ctx = engine.getContext();
@@ -184,9 +192,11 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     stopTicker();
     stopAnimation();
     queueRef.current = [];
-    setHeads({ playhead: -1, livePlayhead: -1 });
+    heads.set(STOPPED);
+    held.live.stopAll();
+    held.cue.stopAll();
     setIsPlaying(false);
-  }, [stopAnimation, stopTicker]);
+  }, [heads, held, stopAnimation, stopTicker]);
 
   const stop = useCallback(() => {
     modeRef.current = 'stopped';
@@ -194,9 +204,11 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     stopTicker();
     stopAnimation();
     queueRef.current = [];
-    setHeads({ playhead: -1, livePlayhead: -1 });
+    heads.set(STOPPED);
+    held.live.stopAll();
+    held.cue.stopAll();
     setIsPlaying(false);
-  }, [stopAnimation, stopTicker]);
+  }, [heads, held, stopAnimation, stopTicker]);
 
   const hasNotes = useCallback(() => layersHaveSound(optionsRef.current.getLayers()) || Boolean(optionsRef.current.canRunEmpty?.()), []);
 
@@ -268,8 +280,10 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
       modeRef.current = 'stopped';
       stopTicker();
       stopAnimation();
+      held.live.stopAll();
+      held.cue.stopAll();
     };
-  }, [stopAnimation, stopTicker]);
+  }, [held, stopAnimation, stopTicker]);
 
   const nearestStep = useCallback((): number | null => {
     const ctx = engine.getContext();
@@ -280,5 +294,5 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     return Math.max(0, Math.round(clockRef.current.step - (clockRef.current.time - heard) / stepDur));
   }, [engine]);
 
-  return { isPlaying, ...heads, nearestStep, startFromTop, resumeOrStart, toggle, pause, stop };
+  return { isPlaying, heads, nearestStep, startFromTop, resumeOrStart, toggle, pause, stop };
 }

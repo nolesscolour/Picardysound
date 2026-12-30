@@ -11,12 +11,13 @@ import {
 } from '../data/instruments';
 
 interface InstrumentPickerProps {
-  row: number;
+  /** What the sound is for, such as "row 3" or "pad 12". */
+  target: string;
   currentKind: InstrumentKind;
-  muted: boolean;
+  muted?: boolean;
   anchor: HTMLElement | null;
-  onSelect: (row: number, kind: InstrumentKind) => void;
-  onToggleMute: (row: number) => void;
+  onSelect: (kind: InstrumentKind) => void;
+  onToggleMute?: () => void;
   onClose: () => void;
 }
 
@@ -25,7 +26,7 @@ const MENU_WIDTH = 312;
 const EDGE = 12;
 
 export function InstrumentPicker({
-  row,
+  target,
   currentKind,
   muted,
   anchor,
@@ -138,7 +139,7 @@ export function InstrumentPicker({
         className="instMenu"
         role="dialog"
         aria-modal="true"
-        aria-label={`Choose an instrument for row ${row + 1}`}
+        aria-label={`Choose a sound for ${target}`}
         ref={menuRef}
         style={style}
       >
@@ -146,16 +147,11 @@ export function InstrumentPicker({
           <div className="instMenuTitle">
             <span className="instMenuName">{current.name}</span>
           </div>
-          <button
-            type="button"
-            className={`key hasText menuMute ${muted ? 'is-muted' : ''}`}
-            aria-pressed={muted}
-            aria-label={muted ? `Unmute ${current.name} on row ${row + 1}` : `Mute ${current.name} on row ${row + 1}`}
-            title={muted ? 'Unmute this row' : 'Mute this row without erasing its tiles'}
-            onClick={() => onToggleMute(row)}
-          >
-            <span className="menuMuteText">{muted ? 'Muted' : 'Mute'}</span>
-          </button>
+          {onToggleMute && (
+            <button type="button" className="key hasText" aria-pressed={muted} aria-label={`Mute ${target}`} onClick={onToggleMute}>
+              {muted ? 'Muted' : 'Mute'}
+            </button>
+          )}
           <button type="button" className="key hasText is-bone" onClick={onClose}>
             Done
           </button>
@@ -168,8 +164,7 @@ export function InstrumentPicker({
             return (
               <div className="instGroup" role="group" aria-labelledby={headingId} key={category}>
                 <div className="instGroupLabel" id={headingId}>
-                  <span>{CATEGORY_LABELS[category]}</span>
-                  <span>{items.length}</span>
+                  {CATEGORY_LABELS[category]}
                 </div>
                 {items.map((instrument) => {
                   const active = instrument.kind === currentKind;
@@ -181,10 +176,9 @@ export function InstrumentPicker({
                       ref={active ? selectedRef : undefined}
                       className={`instOption ${active ? 'is-current' : ''}`}
                       aria-pressed={active}
-                      onClick={() => onSelect(row, instrument.kind)}
+                      onClick={() => onSelect(instrument.kind)}
                     >
-                      <span className="instSwatch" style={{ '--swatch': instrument.color } as CSSProperties}>
-                      </span>
+                      <span className="instSwatch" style={{ '--swatch': instrument.color } as CSSProperties} />
                       <span className="instText">
                         <span className="instOptionName">{instrument.name}</span>
                         <span className="instOptionRole">

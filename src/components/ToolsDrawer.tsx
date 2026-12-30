@@ -1,7 +1,17 @@
 import { useEffect, useRef } from 'react';
-import { CircleHelp, Ear, EarOff, Eraser, Headphones, Maximize, Minimize, Redo2, Share2, Undo2, X } from 'lucide-react';
+import type { MidiApi } from '../hooks/useMidi';
+import { CircleHelp, Ear, EarOff, Eraser, Headphones, KeyboardMusic, Maximize, Minimize, Redo2, Share2, Undo2, X } from 'lucide-react';
+
+const MIDI_TEXT: Record<MidiApi['state'], string> = {
+  unsupported: 'Safari can’t use one. Chrome, Edge and Firefox on a computer can',
+  off: 'Plug one in, then press here',
+  waiting: 'Waiting for your browser',
+  on: 'Connected',
+  blocked: 'Your browser blocked it. Allow MIDI for this site',
+};
 
 interface ToolsDrawerProps {
+  midi: MidiApi;
   canUndo: boolean;
   canRedo: boolean;
   hoverSound: boolean;
@@ -22,6 +32,7 @@ interface ToolsDrawerProps {
 }
 
 export function ToolsDrawer({
+  midi,
   canUndo,
   canRedo,
   hoverSound,
@@ -134,6 +145,16 @@ export function ToolsDrawer({
           <span className="toolText">
             <strong>Headphone cue</strong>
             <small>Hear edits before the room does</small>
+          </span>
+        </button>
+
+        <button type="button" className="toolLine" disabled={midi.state === 'unsupported' || midi.state === 'waiting'} onClick={() => void midi.connect()}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <KeyboardMusic size={17} />
+          </span>
+          <span className="toolText">
+            <strong>MIDI keyboard</strong>
+            <small role="status">{midi.state === 'on' ? midi.names.join(', ') || 'Nothing plugged in yet' : MIDI_TEXT[midi.state]}</small>
           </span>
         </button>
 

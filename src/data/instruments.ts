@@ -1,6 +1,10 @@
 import { formatHz, formatSigned, midiToFreq, midiToName } from '../audio/theory';
 
-export type InstrumentKind =
+/** Slots for sounds you record. */
+export const REC_KINDS = ['rec1', 'rec2', 'rec3', 'rec4', 'rec5', 'rec6', 'rec7', 'rec8'] as const;
+export type RecKind = (typeof REC_KINDS)[number];
+
+export type BuiltInKind =
   | 'kick'
   | 'clap'
   | 'hat'
@@ -20,7 +24,9 @@ export type InstrumentKind =
   | 'shaker'
   | 'rim';
 
-export type InstrumentCategory = 'house' | 'synth' | 'texture';
+export type InstrumentKind = BuiltInKind | RecKind;
+
+export type InstrumentCategory = 'yours' | 'house' | 'synth' | 'texture';
 
 export interface Instrument {
   id: InstrumentKind;
@@ -48,6 +54,7 @@ export const STEPS = 16;
 export const PITCH_RANGE = 12;
 
 export const CATEGORY_LABELS: Record<InstrumentCategory, string> = {
+  yours: 'Your sounds',
   house: 'House kit',
   synth: 'Keys & synth',
   texture: 'Perc & texture',
@@ -59,6 +66,7 @@ export const FAMILY_COLORS = {
   bass: '#ec7059',
   keys: '#a3abf5',
   texture: '#7dcdb9',
+  yours: '#e79dc4',
 } as const;
 
 export const INSTRUMENTS: Instrument[] = [
@@ -335,7 +343,36 @@ export const DEFAULT_ROW_INSTRUMENTS: InstrumentKind[] = [
 export const ROWS = DEFAULT_ROW_INSTRUMENTS.length;
 export const DEFAULT_BPM = 106;
 
-const BY_KIND = new Map<InstrumentKind, Instrument>(INSTRUMENTS.map((instrument) => [instrument.kind, instrument]));
+/** One entry per slot, always there. `nameRecording` fills in the name and note of what was recorded. */
+const RECORDINGS: Instrument[] = REC_KINDS.map((kind, index) => ({
+  id: kind,
+  name: 'Missing sound',
+  short: `ME${index + 1}`,
+  role: 'Recorded',
+  kind,
+  category: 'yours',
+  pitched: false,
+  level: 0.5,
+  reverbSend: 0.14,
+  sustainSteps: 3,
+  color: FAMILY_COLORS.yours,
+}));
+
+/** Everything that can sit on a row, layer or pad. Share links only know `INSTRUMENTS`. */
+export const ALL_INSTRUMENTS: Instrument[] = [...INSTRUMENTS, ...RECORDINGS];
+
+const BY_KIND = new Map<InstrumentKind, Instrument>(ALL_INSTRUMENTS.map((instrument) => [instrument.kind, instrument]));
+
+export function isRecKind(value: unknown): value is RecKind {
+  return (REC_KINDS as readonly unknown[]).includes(value);
+}
+
+export function nameRecording(kind: RecKind, recording: { name: string; note: number | null } | null): void {
+  const inst = BY_KIND.get(kind)!;
+  inst.name = recording?.name || 'Missing sound';
+  inst.pitched = recording !== null && recording.note !== null;
+  inst.baseMidi = recording?.note ?? undefined;
+}
 
 export function isInstrumentKind(value: unknown): value is InstrumentKind {
   return typeof value === 'string' && BY_KIND.has(value as InstrumentKind);

@@ -1,5 +1,7 @@
-import { INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, type Instrument, type InstrumentKind } from '../data/instruments';
+import { ALL_INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, isRecKind, type BuiltInKind, type Instrument, type InstrumentKind, type RecKind } from '../data/instruments';
 import { SYSTEM_OUTPUT, listOutputs } from './outputs';
+import { getRecording, type Recording } from '../lib/recordings';
+import { renderShape, toneFrequency } from './sampleMaths';
 import { RoomFx, type HoldFx } from './roomFx';
 import { clamp } from './theory';
 
@@ -43,7 +45,7 @@ export interface HeldVoice {
 }
 
 /** Voices are mixed for short hits. These even them out once they settle, measured so three held notes sit just under the beat. */
-const HELD_LEVEL: Record<InstrumentKind, number> = {
+const HELD_LEVEL: Record<BuiltInKind, number> = {
   kick: 0.5,
   clap: 2.5,
   hat: 2.5,
@@ -63,6 +65,26 @@ const HELD_LEVEL: Record<InstrumentKind, number> = {
   shaker: 2.2,
   rim: 1.2,
 };
+
+const heldLevel = (kind: InstrumentKind) => (isRecKind(kind) ? 0.75 : HELD_LEVEL[kind]);
+
+/** A recording ready to play. Rebuilt whenever `from` is no longer the current version of it. */
+interface Sample {
+  from: Recording;
+  hit: AudioBuffer;
+  held: { buffer: AudioBuffer; loopStart: number; loopEnd: number } | null;
+}
+
+/** One recorded hit that is still ringing. */
+interface Ringing {
+  track: Track;
+  offset: number;
+  out: GainNode;
+  source: AudioBufferSourceNode;
+}
+
+/** Recorded hits a single sound may have ringing at once. */
+const MAX_RINGING = 6;
 
 export const MAX_SYNC_MS = 400;
 
@@ -156,6 +178,8 @@ export class AudioEngine {
   private pinkNoise!: AudioBuffer;
   /** While set, the voice being built sustains, and its sources are collected here instead of being timed out. */
   private holding: AudioScheduledSourceNode[] | null = null;
+  private samples = new Map<RecKind, Sample>();
+  private ringing: Ringing[] = [];
   private driveCurve: Float32Array<ArrayBuffer> = makeDriveCurve(1.8);
   private analyser: AnalyserNode | null = null;
   private meterData: Float32Array<ArrayBuffer> | null = null;
@@ -238,7 +262,7 @@ export class AudioEngine {
     limiter.connect(gain).connect(delay);
 
     const tracks = new Map(
-      INSTRUMENTS.map((inst) => {
+      ALL_INSTRUMENTS.map((inst) => {
         const trackInput = ctx.createGain();
         trackInput.gain.value = inst.level;
         const send = ctx.createGain();
@@ -535,7 +559,7 @@ export class AudioEngine {
     const ctx = this.ctx;
     const start = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);
     const out = ctx.createGain();
-    out.gain.value = HELD_LEVEL[kind];
+    out.gain.value = heldLevel(kind);
     out.connect(track.input);
     const sources: AudioScheduledSourceNode[] = [];
     this.holding = sources;
@@ -551,7 +575,7 @@ export class AudioEngine {
         if (stopped) return;
         stopped = true;
         const end = Math.max(at, ctx.currentTime, start);
-        out.gain.setValueAtTime(HELD_LEVEL[kind], end);
+        out.gain.setValueAtTime(heldLevel(kind), end);
         out.gain.setTargetAtTime(0, end, release);
         sources.forEach((source) => source.stop(end + release * 7));
       },
@@ -576,6 +600,11 @@ export class AudioEngine {
     const out = ctx.createGain();
     out.gain.value = 1;
     out.connect(track.input);
+
+    if (isRecKind(kind)) {
+      this.hitRecording(kind, track, out, offset, t, velocity);
+      return;
+    }
 
     try {
       this.build(inst, out, offset, t, stepDur, velocity, chord);
@@ -644,8 +673,95 @@ export class AudioEngine {
           this.voiceShaker(out, inst, offset, t, velocity);
           break;
         default:
-          out.disconnect();
+          if (isRecKind(inst.kind)) this.voiceRecording(out, inst.kind, offset, t, velocity);
+          else out.disconnect();
       }
+  }
+
+  /* ----------------------------- recorded sounds ----------------------------- */
+
+  private sampleFor(kind: RecKind): Sample | null {
+    const recording = getRecording(kind);
+    if (!recording || !this.ctx) return null;
+    const cached = this.samples.get(kind);
+    if (cached?.from === recording) return cached;
+    const { hit, held } = renderShape(recording.data, recording.rate, recording);
+    const toBuffer = (data: Float32Array<ArrayBuffer>) => {
+      const buffer = this.ctx!.createBuffer(1, data.length, recording.rate);
+      buffer.copyToChannel(data, 0);
+      return buffer;
+    };
+    const sample: Sample = {
+      from: recording,
+      hit: toBuffer(hit),
+      held: held && { buffer: toBuffer(held.data), loopStart: held.loopStart, loopEnd: held.loopEnd },
+    };
+    this.samples.set(kind, sample);
+    return sample;
+  }
+
+  /** Plays once, or loops its middle while held. Higher notes run faster, like speeding up tape. */
+  private voiceRecording(out: GainNode, kind: RecKind, offset: number, t: number, velocity: number): AudioBufferSourceNode | null {
+    const ctx = this.ctx!;
+    const sample = this.sampleFor(kind);
+    if (!sample) {
+      out.disconnect();
+      return null;
+    }
+    const { from, hit, held } = sample;
+    const source = ctx.createBufferSource();
+    const loop = this.holding && held;
+    source.buffer = loop ? loop.buffer : hit;
+    if (loop) {
+      source.loop = true;
+      source.loopStart = loop.loopStart;
+      source.loopEnd = loop.loopEnd;
+    }
+    const semitones = offset - (from.note === null ? 0 : from.cents / 100);
+    source.playbackRate.value = 2 ** (semitones / 12);
+    const amp = ctx.createGain();
+    amp.gain.value = velocity;
+    const frequency = toneFrequency(from.tone);
+    if (frequency === null) source.connect(amp);
+    else {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = Math.min(frequency, ctx.sampleRate / 2.2);
+      filter.Q.value = 0.9;
+      source.connect(filter).connect(amp);
+    }
+    amp.connect(out);
+    source.start(t);
+    this.finish(out, [source], t + hit.duration / source.playbackRate.value);
+    return source;
+  }
+
+  /** A repeat of the same note cuts the last one off, so long takes don't pile up. */
+  private hitRecording(kind: RecKind, track: Track, out: GainNode, offset: number, t: number, velocity: number): void {
+    const source = this.voiceRecording(out, kind, offset, t, velocity);
+    if (!source) return;
+    const same = this.ringing.filter((item) => item.track === track);
+    const cut = same.filter((item) => item.offset === offset);
+    const rest = same.filter((item) => item.offset !== offset);
+    [...cut, ...rest.slice(0, Math.max(0, rest.length - MAX_RINGING + 1))].forEach((item) => this.cutRinging(item, t));
+    const entry: Ringing = { track, offset, out, source };
+    this.ringing.push(entry);
+    source.addEventListener('ended', () => {
+      this.ringing = this.ringing.filter((item) => item !== entry);
+    });
+  }
+
+  private cutRinging(item: Ringing, at: number): void {
+    this.ringing = this.ringing.filter((other) => other !== item);
+    item.out.gain.setTargetAtTime(0, at, 0.006);
+    item.source.stop(at + 0.05);
+  }
+
+  /** Recordings can run for seconds, so stopping the beat has to stop them too. */
+  stopRinging(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.ringing.forEach((item) => this.cutRinging(item, now));
   }
 
   /* ----------------------------- helpers ----------------------------- */

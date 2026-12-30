@@ -86,6 +86,11 @@ export function usePads({ getPattern, isPlaying, play, record }: PadsOptions) {
     padsRef.current = bank;
     setPads(bank);
   });
+  /** Swap the bank without touching what "put back" returns to. */
+  const setAll = useEvent((bank: Pad[]) => {
+    padsRef.current = bank;
+    setPads(bank);
+  });
   const spread = useEvent(() => loadBank(spreadPads(padsRef.current[selected].kind, getPattern())));
   const putBack = useEvent(() => {
     if (previous) loadBank(previous);
@@ -120,10 +125,11 @@ export function usePads({ getPattern, isPlaying, play, record }: PadsOptions) {
       nudge,
       spread,
       loadBank,
+      setAll,
       putBack,
       canPutBack: previous !== null,
     }),
-    [heldPads, loadBank, nudge, onStep, pads, press, previous, putBack, release, releaseAll, repeat, selected, setPad, setTune, spread, tuning],
+    [heldPads, loadBank, nudge, onStep, pads, press, previous, putBack, release, releaseAll, repeat, setAll, selected, setPad, setTune, spread, tuning],
   );
 }
 

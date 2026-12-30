@@ -195,8 +195,9 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     heads.set(STOPPED);
     held.live.stopAll();
     held.cue.stopAll();
+    engine.stopRinging();
     setIsPlaying(false);
-  }, [heads, held, stopAnimation, stopTicker]);
+  }, [engine, heads, held, stopAnimation, stopTicker]);
 
   const stop = useCallback(() => {
     modeRef.current = 'stopped';
@@ -207,8 +208,9 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     heads.set(STOPPED);
     held.live.stopAll();
     held.cue.stopAll();
+    engine.stopRinging();
     setIsPlaying(false);
-  }, [heads, held, stopAnimation, stopTicker]);
+  }, [engine, heads, held, stopAnimation, stopTicker]);
 
   const hasNotes = useCallback(() => layersHaveSound(optionsRef.current.getLayers()) || Boolean(optionsRef.current.canRunEmpty?.()), []);
 

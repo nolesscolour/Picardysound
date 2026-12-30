@@ -1,14 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Check } from 'lucide-react';
+import { Check, Mic, SlidersHorizontal } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   INSTRUMENTS,
   baseNoteLabel,
   getInstrument,
+  type Instrument,
   type InstrumentCategory,
   type InstrumentKind,
+  type RecKind,
 } from '../data/instruments';
+import { freeSlot, listRecordings } from '../lib/recordings';
 
 interface InstrumentPickerProps {
   /** What the sound is for, such as "row 3" or "pad 12". */
@@ -18,6 +21,9 @@ interface InstrumentPickerProps {
   anchor: HTMLElement | null;
   onSelect: (kind: InstrumentKind) => void;
   onToggleMute?: () => void;
+  /** Record something new for this row, layer or pad. */
+  onRecord: () => void;
+  onShape: (kind: RecKind) => void;
   onClose: () => void;
 }
 
@@ -32,6 +38,8 @@ export function InstrumentPicker({
   anchor,
   onSelect,
   onToggleMute,
+  onRecord,
+  onShape,
   onClose,
 }: InstrumentPickerProps) {
   const current = getInstrument(currentKind);
@@ -120,6 +128,30 @@ export function InstrumentPicker({
     options[next]?.focus();
   };
 
+  const option = (instrument: Instrument) => {
+    const active = instrument.kind === currentKind;
+    return (
+      <button
+        type="button"
+        key={instrument.kind}
+        data-inst-option
+        ref={active ? selectedRef : undefined}
+        className={`instOption ${active ? 'is-current' : ''}`}
+        aria-pressed={active}
+        onClick={() => onSelect(instrument.kind)}
+      >
+        <span className="instSwatch" style={{ '--swatch': instrument.color } as CSSProperties} />
+        <span className="instText">
+          <span className="instOptionName">{instrument.name}</span>
+          <span className="instOptionRole">
+            {instrument.pitched ? `${instrument.role} · ${baseNoteLabel(instrument)}` : instrument.role}
+          </span>
+        </span>
+        {active && <Check size={16} className="instCheck" aria-hidden="true" />}
+      </button>
+    );
+  };
+
   const style = {
     left: pos?.left ?? -9999,
     top: pos?.top ?? -9999,
@@ -158,6 +190,21 @@ export function InstrumentPicker({
         </div>
 
         <div className="instMenuList" onKeyDown={handleListKey}>
+          <div className="instGroup" role="group" aria-label={CATEGORY_LABELS.yours}>
+            <div className="instGroupLabel">{CATEGORY_LABELS.yours}</div>
+            {listRecordings().map((kind) => (
+              <div className="instMine" key={kind}>
+                {option(getInstrument(kind))}
+                <button type="button" className="instShape" aria-label={`Edit ${getInstrument(kind).name}`} title="Trim and shape" onClick={() => onShape(kind)}>
+                  <SlidersHorizontal size={17} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+            <button type="button" className="instRecord" disabled={freeSlot() === null} onClick={onRecord}>
+              <Mic size={17} aria-hidden="true" />
+              {freeSlot() === null ? 'Eight is the most. Delete one first' : 'Record a sound'}
+            </button>
+          </div>
           {CATEGORY_ORDER.map((category) => {
             const items = INSTRUMENTS.filter((instrument) => instrument.category === category);
             const headingId = `inst-group-${category}`;
@@ -166,29 +213,7 @@ export function InstrumentPicker({
                 <div className="instGroupLabel" id={headingId}>
                   {CATEGORY_LABELS[category]}
                 </div>
-                {items.map((instrument) => {
-                  const active = instrument.kind === currentKind;
-                  return (
-                    <button
-                      type="button"
-                      key={instrument.kind}
-                      data-inst-option
-                      ref={active ? selectedRef : undefined}
-                      className={`instOption ${active ? 'is-current' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => onSelect(instrument.kind)}
-                    >
-                      <span className="instSwatch" style={{ '--swatch': instrument.color } as CSSProperties} />
-                      <span className="instText">
-                        <span className="instOptionName">{instrument.name}</span>
-                        <span className="instOptionRole">
-                          {instrument.pitched ? `${instrument.role} · ${baseNoteLabel(instrument)}` : instrument.role}
-                        </span>
-                      </span>
-                      {active && <Check size={16} className="instCheck" aria-hidden="true" />}
-                    </button>
-                  );
-                })}
+                {items.map(option)}
               </div>
             );
           })}

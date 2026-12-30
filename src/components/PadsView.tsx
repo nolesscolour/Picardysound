@@ -1,4 +1,4 @@
-import { Undo2 } from 'lucide-react';
+import { Mic, Undo2 } from 'lucide-react';
 import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { getInstrument, noteFor } from '../data/instruments';
 import type { PadsApi } from '../hooks/usePads';
@@ -14,12 +14,14 @@ interface PadsViewProps {
   recording: boolean;
   showKeys: boolean;
   onOpenPicker: (pad: number, anchor: HTMLElement) => void;
+  /** Record something with the microphone for the selected pad. */
+  onRecordSound: (pad: number) => void;
 }
 
 /** Pad 1 sits bottom left, so the drums are under your thumbs. */
 const LAYOUT = [12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3];
 
-export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker }: PadsViewProps) {
+export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker, onRecordSound }: PadsViewProps) {
   const dragsRef = useRef(new Map<number, { y: number; done: number; pad: number }>());
   const note = (index: number) => {
     const pad = pads.pads[index];
@@ -81,7 +83,11 @@ export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker }: P
       </div>
 
       <div className="padSide">
-        <SoundBar kind={current.kind} note={note(pads.selected)} onOpenPicker={(anchor) => onOpenPicker(pads.selected, anchor)} />
+        <SoundBar kind={current.kind} note={note(pads.selected)} onOpenPicker={(anchor) => onOpenPicker(pads.selected, anchor)}>
+          <button type="button" className="key micKey" aria-label="Record a sound with the microphone" title="Record a sound" onClick={() => onRecordSound(pads.selected)}>
+            <Mic size={17} aria-hidden="true" />
+          </button>
+        </SoundBar>
         <div className="field" role="group" aria-label="Pad mode">
           <span>Pads</span>
           <div className="segment">
@@ -125,10 +131,10 @@ export function PadsView({ pads, pattern, recording, showKeys, onOpenPicker }: P
         </div>
         <p className="padHint">
           {recording
-            ? 'Recording. Every hit lands on the tiles, on the nearest step.'
+            ? 'Every hit lands on the tiles, on the nearest step.'
             : pads.tuning
               ? 'Drag a pad up or down to change its note.'
-              : 'Spread puts this sound on all 16 pads, each on its own note. Hold a pad with Repeat on for a roll.'}
+              : 'Press the microphone to put your own sound on this pad. Spread then plays it across all 16, each on its own note.'}
         </p>
       </div>
     </div>

@@ -7,7 +7,7 @@ import { withTile, type PatternSnapshot } from '../lib/state';
 import type { HistoryApi } from './usePatternHistory';
 import { useEvent } from './useEvent';
 
-interface TileGestureOptions extends Pick<HistoryApi, 'apply' | 'beginGesture' | 'endGesture'> {
+interface TileGestureOptions extends Pick<HistoryApi, 'apply' | 'beginGesture' | 'releaseGesture' | 'endGesture'> {
   patternRef: RefObject<PatternSnapshot>;
   selectTile: (row: number, step: number, scope: 'auto' | 'tile') => void;
   /** Sound a tile after a short delay, so fast drags don't stack notes. */
@@ -15,10 +15,14 @@ interface TileGestureOptions extends Pick<HistoryApi, 'apply' | 'beginGesture' |
 }
 
 /** Tap toggles. Up and down on a lit tile tunes it, sideways erases. Dragging from an empty tile paints. */
-export function useTileGestures({ patternRef, apply, beginGesture, endGesture, selectTile, preview }: TileGestureOptions) {
+export function useTileGestures({ patternRef, apply, beginGesture, releaseGesture, endGesture, selectTile, preview }: TileGestureOptions) {
   const engine = getAudioEngine();
-  const cleanupRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => cleanupRef.current?.(), []);
+  /** One entry per finger, so several can work at once. */
+  const fingersRef = useRef(new Map<number, () => void>());
+  useEffect(() => {
+    const fingers = fingersRef.current;
+    return () => [...fingers.values()].forEach((finish) => finish());
+  }, []);
 
   /** The tile being tuned, and where to float its note. */
   const [swipe, setSwipe] = useState<{ row: number; step: number; x: number; y: number } | null>(null);
@@ -59,10 +63,10 @@ export function useTileGestures({ patternRef, apply, beginGesture, endGesture, s
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
-      cleanupRef.current = null;
+      fingersRef.current.delete(pointerId);
       onEnd();
     };
-    cleanupRef.current = finish;
+    fingersRef.current.set(pointerId, finish);
     window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
@@ -70,7 +74,7 @@ export function useTileGestures({ patternRef, apply, beginGesture, endGesture, s
 
   /** Follow one pointer up and down until it lifts, one note per notch. The whole swipe is a single undo. */
   const startSwipe = (pointerId: number, row: number, step: number, startY: number) => {
-    cleanupRef.current?.();
+    fingersRef.current.get(pointerId)?.();
     selectTile(row, step, 'tile');
     beginGesture();
     swipingRef.current = true;
@@ -94,14 +98,14 @@ export function useTileGestures({ patternRef, apply, beginGesture, endGesture, s
       () => {
         swipingRef.current = false;
         setSwipe(null);
-        endGesture();
+        releaseGesture();
       },
     );
   };
 
   /** Paint or erase every tile the pointer crosses. */
   const startPaint = (pointerId: number, row: number, step: number, value: boolean) => {
-    cleanupRef.current?.();
+    fingersRef.current.get(pointerId)?.();
     beginGesture();
     const visited = new Set<string>();
     const applyCell = (nextRow: number, nextStep: number) => {
@@ -124,7 +128,7 @@ export function useTileGestures({ patternRef, apply, beginGesture, endGesture, s
         const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tile]');
         if (tile) applyCell(Number(tile.dataset.row), Number(tile.dataset.step));
       },
-      endGesture,
+      releaseGesture,
     );
   };
 
@@ -167,14 +171,14 @@ export function useTileGestures({ patternRef, apply, beginGesture, endGesture, s
     }
 
     // Wait to see what this press becomes: a tap, a swipe to tune, a drag to erase, or a page scroll.
-    cleanupRef.current?.();
+    fingersRef.current.get(pointerId)?.();
     let holdTimer: number | null = null;
     const detach = () => {
       if (holdTimer !== null) window.clearTimeout(holdTimer);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
-      if (cleanupRef.current === detach) cleanupRef.current = null;
+      if (fingersRef.current.get(pointerId) === detach) fingersRef.current.delete(pointerId);
     };
     function onMove(move: PointerEvent) {
       if (move.pointerId !== pointerId) return;
@@ -201,7 +205,7 @@ export function useTileGestures({ patternRef, apply, beginGesture, endGesture, s
         startSwipe(pointerId, row, step, startY);
       }, 220);
     }
-    cleanupRef.current = detach;
+    fingersRef.current.set(pointerId, detach);
     window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);

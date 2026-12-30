@@ -9,7 +9,7 @@ npm install
 npm run dev       # http://127.0.0.1:5173
 npm run build     # tsc --noEmit && vite build (PWA service worker generated)
 npm run preview   # http://127.0.0.1:4173 serves dist/
-npm test          # vitest run (state/share codec, shuffle, theory helpers)
+npm test          # vitest run (state, share codec, layers, cue, recordings, keys, theory)
 ```
 
 No linter is configured. `npm run build` is the type-check gate.
@@ -71,6 +71,21 @@ No linter is configured. `npm run build` is the type-check gate.
 - `audio/roomFx.ts` sits on the `live` mix before the limiter. The cue mix has none, so headphones stay clean. Chop, Wobble and Pump are scheduled per step in `tick` and need the beat running.
 - Recording uses `nearestStep()`, corrected for output latency. Playback effects that react to `isPlaying` must check `recordingRef`, because it is set before the `recording` state.
 
+## Recordings, keys and MIDI
+
+- `rec1` to `rec8` (`REC_KINDS`) are instrument kinds but are not in `INSTRUMENTS`, because that list is the share format. `ALL_INSTRUMENTS` has both. Run `withStandIns` before `encodeShare`; a recording must never reach the codec.
+- `lib/recordings.ts` keeps slots in memory and IndexedDB. Edits replace the object; `engine.sampleFor` re-renders when the object changes. `sampleMaths.ts` is pure and tested. The raw take is never altered.
+- `handleListen` silences the app during a take. The recorder must un-mute before it plays the take back.
+- `components/SoundRecorder.tsx` is a native `<dialog>`. `components/NoteKeys.tsx` and `hooks/useMidi.ts` share `pressKey`/`releaseKey` in `App.tsx`. `recordHeld` writes chords across layers of the same sound.
+- Web MIDI doesn't exist in Safari on any device.
+
+## Touch
+
+- `lib/touch.ts` blocks pinch zoom and gives every finger working buttons. Browsers only click for the first finger, and drop some taps that follow a drag. Surfaces that handle their own pointers go in `PLAYED`.
+- Track gestures per `pointerId`. One shared ref lets a second finger cancel the first.
+- `beginGesture`/`releaseGesture` count fingers; everything while any finger is down is one undo. `endGesture` saves at once, so call it before single edits.
+- Leave real clicks alone where possible: the microphone and output pickers need one.
+
 ## Audio arming rules
 
 - Browsers require a gesture. `engine.unlock()` runs on the first pointer or key gesture anywhere.
@@ -87,7 +102,7 @@ No linter is configured. `npm run build` is the type-check gate.
 - Steps taken inside one gesture must read state from the `applyPattern` updater, not `patternRef`, which only updates on render.
 - The board turns on its side via `useMediaQuery('(max-width: 860px) and (orientation: portrait), (max-width: 599px) and (orientation: landscape)')`.
 - Touch: tiles, lanes and pads use `touch-action: none`, because nothing needs to scroll. Where a tray does scroll (short phones), swipe the names, and hold a tile to tune it.
-- Accessibility: native buttons, `aria-pressed` states, roving tab index on tiles, visible `:focus-visible` rings, labelled range inputs with `aria-valuetext`, live regions for tuning/toasts, focus-trapped dialogs with focus restore. Shortcuts: `Space` play/pause (ignored when a focused button handles it via `:focus-visible`), arrows/Home/End/Enter on tiles, Shift/Alt-click selects without toggling, Cmd/Ctrl+Z undo, Shift+Cmd/Ctrl+Z or Ctrl+Y redo, `M` master mute, `H` panel, `Q`–`P` effects, `Z`–`B` loops, pad keys on the Pads page, `?` guide, Esc closes dialogs/drawer/picker. Global shortcuts are disabled while guide/drawer/picker is open.
+- Accessibility: native buttons, `aria-pressed` states, roving tab index on tiles, visible `:focus-visible` rings, labelled range inputs with `aria-valuetext`, live regions for tuning/toasts, focus-trapped dialogs with focus restore. Shortcuts: `Space` play/pause (ignored when a focused button handles it via `:focus-visible`), arrows/Home/End/Enter on tiles, Shift/Alt-click selects without toggling, Cmd/Ctrl+Z undo, Shift+Cmd/Ctrl+Z or Ctrl+Y redo, `M` master mute, `H` panel, `Q`–`P` effects, `Z`–`B` loops, `A`–`'` notes with Keys open, pad keys on the Pads page, `?` guide, Esc closes dialogs/drawer/picker. Global shortcuts are disabled while guide/drawer/picker is open.
 
 - Text selection, the long-press callout and double-tap zoom are off for the whole app (set on `body`). Long presses are part of playing.
 - `F` toggles browser full screen.

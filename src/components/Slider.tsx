@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Minus, Plus } from 'lucide-react';
 
 interface SliderProps {
@@ -24,12 +24,21 @@ interface SliderProps {
  */
 export function Slider({ label, valueText, value, min, max, rest = min, accent, onChange, onNudge, onStart, onEnd }: SliderProps) {
   const dragRef = useRef<{ id: number; x: number; from: number; moved: boolean; last: number } | null>(null);
+  // The panel can close mid-drag. The edit still has to be let go of.
+  const endRef = useRef(onEnd);
+  endRef.current = onEnd;
+  useEffect(
+    () => () => {
+      if (dragRef.current?.moved) endRef.current?.();
+    },
+    [],
+  );
   const at = (n: number) => (n - min) / (max - min);
   const low = Math.min(at(rest), at(value));
   const high = Math.max(at(rest), at(value));
 
   const handleDown = (event: ReactPointerEvent<HTMLLabelElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || dragRef.current) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = { id: event.pointerId, x: event.clientX, from: value, moved: false, last: value };
   };

@@ -1,14 +1,10 @@
 # Roadmap
 
-## Planned
-
-- **Sampler.** Record a sound with the mic, trim it, find its note, and use it on tiles, layers and pads. Shape it with Start, End, Tone, Fade, Grit and Reverse. Recordings stay on the device; they are too big for share links, so a shared loop needs a stand-in sound. Mute the room during a take unless cue is on.
-- **Mini keyboard.** One octave on screen, locked to the scale, playing any sound and recording into Layers.
-- **MIDI keyboards.** After the on-screen one. Not available in Safari.
-
 ## Waiting on real-world testing
 
 - Headphone cue in Safari and Chrome with real headphones, including Bluetooth timing.
+- Recording with a real iPad microphone, and how clean the takes are.
+- A real MIDI keyboard.
 - How the held layers and the new effects sound on real speakers.
 
 ## Ideas for beginners

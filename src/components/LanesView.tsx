@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Ellipsis, Minus, Plus, Trash2 } from 'lucide-react';
+import { Ellipsis, KeyboardMusic, Mic, Minus, Plus, Trash2 } from 'lucide-react';
 import { PITCH_RANGE, STEPS, getInstrument, noteFor } from '../data/instruments';
 import type { HeadStore } from '../lib/heads';
 import {
@@ -51,12 +51,16 @@ interface LanesViewProps {
   /** Picking a layer sounds it, unless `quiet`. */
   onSelect: (selection: LaneSelection, quiet?: boolean) => void;
   onAdd: (anchor: HTMLElement) => void;
+  /** Record something with the microphone onto a new layer. */
+  onRecordSound: () => void;
+  keysOpen: boolean;
+  onToggleKeys: () => void;
   onDuplicate: (lane: number) => void;
   onDelete: (lane: number) => void;
   onOpenPicker: (lane: number, anchor: HTMLElement) => void;
   onToggleMute: (lane: number) => void;
   /** Hold a sound while the pointer is down. Silent while the loop is playing, which already plays it. */
-  onAudition: (lane: number, offset: number | null) => void;
+  onAudition: (finger: number, lane: number, offset: number | null) => void;
 }
 
 const heardName = (feel: Feel, lane: Lane, offset: number) =>
@@ -175,6 +179,9 @@ export function LanesView({
   onGestureEnd,
   onSelect,
   onAdd,
+  onRecordSound,
+  keysOpen,
+  onToggleKeys,
   onDuplicate,
   onDelete,
   onOpenPicker,
@@ -192,8 +199,12 @@ export function LanesView({
     onSelect({ lane: index, start: null }, true);
     setMenu({ lane: index, anchor });
   });
-  const cleanupRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => cleanupRef.current?.(), []);
+  /** One entry per finger, so several can draw at once. */
+  const fingersRef = useRef(new Map<number, () => void>());
+  useEffect(() => {
+    const fingers = fingersRef.current;
+    return () => [...fingers.values()].forEach((finish) => finish());
+  }, []);
 
   // A layer you just added may be below the fold.
   useEffect(() => {
@@ -251,9 +262,9 @@ export function LanesView({
 
   const handleTrackDown = useEvent((event: ReactPointerEvent<HTMLDivElement>, index: number) => {
     if (event.button !== 0) return;
-    cleanupRef.current?.();
     const track = event.currentTarget;
     const { pointerId, clientX: startX, clientY: startY } = event;
+    fingersRef.current.get(pointerId)?.();
     if (event.pointerType === 'touch') (event.target as Element).releasePointerCapture?.(pointerId);
     const box = track.getBoundingClientRect();
     const stepWidth = box.width / loop;
@@ -287,7 +298,7 @@ export function LanesView({
       mode = 'draw';
     }
     onSelect({ lane: index, start });
-    onAudition(index, offset);
+    onAudition(pointerId, index, offset);
 
     let moved = false;
     let notches = 0;
@@ -334,7 +345,7 @@ export function LanesView({
         }
         if (offset !== before) {
           onEdit(index, (current) => tuneNote(current, start, offset), true);
-          onAudition(index, offset);
+          onAudition(pointerId, index, offset);
         }
       }
     };
@@ -343,20 +354,19 @@ export function LanesView({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
-      cleanupRef.current = null;
+      fingersRef.current.delete(pointerId);
       // A plain press leaves one beat, which is easy to see and to grab.
       if (mode === 'draw' && !moved) onEdit(index, (current) => stretchEnd(current, start, start + 4, loop), true);
-      onAudition(index, null);
+      onAudition(pointerId, index, null);
       onGestureEnd();
     };
-    cleanupRef.current = finish;
+    fingersRef.current.set(pointerId, () => finish());
     window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
   });
 
   const remove = useEvent((index: number, start: number) => {
-    onGestureEnd();
     onEdit(index, (lane) => removeNote(lane, start));
     onSelect({ lane: index, start: null });
   });
@@ -406,6 +416,10 @@ export function LanesView({
           <Plus size={17} aria-hidden="true" />
           Add a layer
         </button>
+        <button type="button" className="key hasText" onClick={onRecordSound}>
+          <Mic size={17} aria-hidden="true" />
+          Record a sound
+        </button>
       </div>
     );
   }
@@ -443,6 +457,15 @@ export function LanesView({
         ) : (
           <p className="soundHint">Drag along a line to hold a sound. Drag its end to stretch it, or up and down to tune it.</p>
         )}
+        <div className="laneExtras">
+          <button type="button" className="key" onClick={onRecordSound} disabled={count >= LANES} aria-label="Record a sound with the microphone" title="Record a sound">
+            <Mic size={17} aria-hidden="true" />
+          </button>
+          <button type="button" className="key hasText" aria-pressed={keysOpen} aria-label="Keyboard" onClick={onToggleKeys} title="Play this layer by hand">
+            <KeyboardMusic size={18} aria-hidden="true" />
+            <span>Keys</span>
+          </button>
+        </div>
       </div>
 
       <div className="laneBody" ref={bodyRef} style={{ '--lanes': count, '--loop': loop, '--beats': loop / 4, '--grid': loop / snap } as CSSProperties}>

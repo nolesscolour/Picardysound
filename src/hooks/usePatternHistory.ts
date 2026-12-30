@@ -29,6 +29,9 @@ export interface HistoryApi {
   canRedo: boolean;
   apply: (updater: Updater | PatternSnapshot, options?: { history?: boolean; coalesce?: string }) => void;
   beginGesture: () => void;
+  /** Lift one finger. The edit is saved when the last one is up. */
+  releaseGesture: () => void;
+  /** Save what has changed so far. Call before any single edit, undo or redo. */
   endGesture: () => void;
   undo: () => void;
   redo: () => void;
@@ -41,7 +44,7 @@ export function usePatternHistory(initial: PatternSnapshot): HistoryApi {
   const patternRef = useRef<PatternSnapshot>(initial);
   const pastRef = useRef<PatternSnapshot[]>([]);
   const futureRef = useRef<PatternSnapshot[]>([]);
-  const gestureRef = useRef<{ start: PatternSnapshot; startKey: string } | null>(null);
+  const gestureRef = useRef<{ start: PatternSnapshot; startKey: string; fingers: number } | null>(null);
   const coalesceRef = useRef<{ key: string; at: number } | null>(null);
 
   const syncFlags = useCallback(() => {
@@ -66,7 +69,9 @@ export function usePatternHistory(initial: PatternSnapshot): HistoryApi {
   const finishGesture = useCallback(() => {
     const gesture = gestureRef.current;
     if (!gesture) return;
-    gestureRef.current = null;
+    // Fingers still down carry on into a new edit from here.
+    gestureRef.current =
+      gesture.fingers > 0 ? { start: patternRef.current, startKey: patternKey(patternRef.current), fingers: gesture.fingers } : null;
     if (patternKey(patternRef.current) !== gesture.startKey) {
       pushPast(gesture.start);
       coalesceRef.current = null;
@@ -97,10 +102,24 @@ export function usePatternHistory(initial: PatternSnapshot): HistoryApi {
   );
 
   const beginGesture = useCallback(() => {
-    if (gestureRef.current) finishGesture();
     coalesceRef.current = null;
-    gestureRef.current = { start: patternRef.current, startKey: patternKey(patternRef.current) };
+    // Everything done while any finger is down is one undo.
+    if (gestureRef.current) gestureRef.current.fingers += 1;
+    else gestureRef.current = { start: patternRef.current, startKey: patternKey(patternRef.current), fingers: 1 };
+  }, []);
+
+  const releaseGesture = useCallback(() => {
+    if (!gestureRef.current) return;
+    gestureRef.current.fingers -= 1;
+    if (gestureRef.current.fingers <= 0) finishGesture();
   }, [finishGesture]);
+
+  /** After an undo, fingers still down measure their change from the restored loop. */
+  const rebase = useCallback(() => {
+    if (!gestureRef.current) return;
+    gestureRef.current.start = patternRef.current;
+    gestureRef.current.startKey = patternKey(patternRef.current);
+  }, []);
 
   const undo = useCallback(() => {
     finishGesture();
@@ -109,8 +128,9 @@ export function usePatternHistory(initial: PatternSnapshot): HistoryApi {
     futureRef.current.push(patternRef.current);
     coalesceRef.current = null;
     commit(previous);
+    rebase();
     syncFlags();
-  }, [commit, finishGesture, syncFlags]);
+  }, [commit, finishGesture, rebase, syncFlags]);
 
   const redo = useCallback(() => {
     finishGesture();
@@ -119,8 +139,9 @@ export function usePatternHistory(initial: PatternSnapshot): HistoryApi {
     pastRef.current.push(patternRef.current);
     coalesceRef.current = null;
     commit(next);
+    rebase();
     syncFlags();
-  }, [commit, finishGesture, syncFlags]);
+  }, [commit, finishGesture, rebase, syncFlags]);
 
   return {
     pattern,
@@ -128,6 +149,7 @@ export function usePatternHistory(initial: PatternSnapshot): HistoryApi {
     canRedo,
     apply,
     beginGesture,
+    releaseGesture,
     endGesture: finishGesture,
     undo,
     redo,

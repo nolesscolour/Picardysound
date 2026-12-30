@@ -65,7 +65,7 @@ describe('instrument library', () => {
     expect(new Set(INSTRUMENTS.map((inst) => inst.id)).size).toBe(18);
     expect(new Set(INSTRUMENTS.map((inst) => inst.short)).size).toBe(18);
     expect(INSTRUMENTS.filter((inst) => inst.category === 'house')).toHaveLength(7);
-    expect(Object.keys(CATEGORY_LABELS)).toEqual(['house', 'synth', 'texture']);
+    expect(Object.keys(CATEGORY_LABELS)).toEqual(['yours', 'house', 'synth', 'texture']);
     expect(instrumentsInCategory('house').map((inst) => inst.id)).toEqual([
       'kick',
       'clap',

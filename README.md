@@ -18,7 +18,13 @@ npm test          # unit tests (Vitest)
 
 **Layers.** For sounds that last. Press + to add a layer and pick its sound, up to sixteen. Drag along its line to hold a sound for that long. Drag either end to stretch it, the middle to move it, or up and down to change its note. Double-press or `Delete` removes it. The ⋯ beside a layer changes its sound, duplicates, mutes or deletes it. Layers loop with the tiles, and Shuffle here writes chords in your key.
 
-**Pads.** Sixteen pads, each with its own sound and note. In Tune, drag a pad up or down. Repeat rolls a held pad in time with the beat. Spread puts one sound on all sixteen pads, climbing through your scale. Record writes your hits onto the tiles, and one undo removes the take.
+**Pads.** Sixteen pads, each with its own sound and note. In Tune, drag a pad up or down. Repeat rolls a held pad in time with the beat. Spread puts one sound on all sixteen pads, climbing through your scale. Record pads writes your hits onto the tiles, and one undo removes the take.
+
+**Your own sounds.** Press the microphone on Pads or Layers, or Record a sound in any sound menu. Takes run up to 8 seconds. Silence is trimmed and the note is found, so a hum plays in key on tiles, layers, pads and keys. Trim it by hand, reverse it, or change Tone, Fade out, Grit and its note. There are eight slots, and they stay on the device. A shared loop uses a built-in sound in their place.
+
+**Keys.** On Layers, press Keys for a small keyboard that plays the chosen layer, several notes at once. With a scale set it only shows notes that fit. Record writes what you hold onto the lines, and chords spread over extra layers.
+
+**MIDI keyboards.** Tools, then MIDI keyboard. It plays the chosen layer on Layers, the chosen row on Beat, and notes 36 to 51 play the pads. Works in Chrome, Edge and desktop Firefox. Safari doesn't support MIDI on Mac, iPhone or iPad.
 
 **Sound panel.** Tempo, swing, loop length, tuning, key, scale, stab chord and volume. Sliders only move when you drag them, so a stray press changes nothing. Double-press one to reset it. With a scale set, every note lands in key; the kick keeps its own tuning. The Picardy ending turns the last stab of the loop into a major chord on the home note.
 
@@ -37,6 +43,7 @@ Everything saves on your device. **Share loop** copies a link with the tiles, la
 | `Q` to `P` | Hold for effects |
 | `Z` to `B` | Hold to loop a moment |
 | `1`–`4`, `Q`–`R`, `A`–`F`, `Z`–`V` | Play the pads, on the Pads page |
+| `A` to `'` | Play notes, with Keys open on Layers |
 | Arrows | Move through tiles, or move and tune a held note |
 | `Shift` + `←` `→` | Stretch a held note |
 | `Alt` + `↑` `↓` | Tune a tile |
@@ -47,13 +54,14 @@ Everything saves on your device. **Share loop** copies a link with the tiles, la
 
 ## Layout
 
-The app always fits the window. Press Hide controls, or swipe that bar down, and the tiles take the space. Sound and Effects bring it back. On small screens it slides over the tiles instead. A lit ring means placed; a full light means sounding. Amber is drums, red is bass, violet is keys, teal is texture, and the rest of the console is neutral.
+The app always fits the window. Press Hide controls, or swipe that bar down, and the tiles take the space. Sound and Effects bring it back. On small screens it slides over the tiles instead. A lit ring means placed; a full light means sounding. Amber is drums, red is bass, violet is keys, teal is texture, pink is your recordings, and the rest of the console is neutral.
 
 ## Design & tech
 
 - **Stack:** Vite, React 19, TypeScript (strict), plain CSS, `lucide-react`, Fontsource (Archivo Variable), `vite-plugin-pwa`.
 - **Audio:** `src/audio/engine.ts` synthesises all 18 voices procedurally (oscillators, filtered noise, waveshaping, generated reverb impulse) behind a reverb bus → compressor limiter → master gain → analyser. Playback uses a look-ahead scheduler (worker ticker + `AudioContext` clock) and a rAF playhead; muted rows are skipped at trigger time. Previews are rate-limited and deduped; noise/texture voices repurpose pitch offsets as cutoff movement.
 - **Held notes:** `src/audio/lanePlayer.ts` compares what each layer should hold with what is sounding, once per step, so edits work mid-note.
+- **Recordings:** `src/audio/recorder.ts` takes the sound, `src/audio/sampleMaths.ts` trims, finds the note and renders the shape, and `src/lib/recordings.ts` keeps them in IndexedDB.
 - **Smoothness:** the playhead lives outside React (`src/lib/heads.ts`), so playing never redraws the app.
 - **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 4; links from versions 2 and 3 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
 - **PWA:** installable manifest, generated service worker precaching the app shell and assets for offline use, app icons and favicon.

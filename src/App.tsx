@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, Square, Undo2 } from 'lucide-react';
 import { Board, type BoardActions, type Cell } from './components/Board';
 import { CuePanel } from './components/CuePanel';
@@ -7,25 +7,38 @@ import { InfoModal } from './components/InfoModal';
 import { InstrumentPicker } from './components/InstrumentPicker';
 import { LanesView, nextNoteOffset, type LaneSelection } from './components/LanesView';
 import { LoopScreen } from './components/LoopScreen';
+import { NoteKeys } from './components/NoteKeys';
 import { PadsView } from './components/PadsView';
 import { FX_KEYS, FxPanel, PanelHandle, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
+import { SoundRecorder } from './components/SoundRecorder';
 import { ToolsDrawer } from './components/ToolsDrawer';
 import { getAudioEngine, type AudioStatus, type Bus, type HeldVoice, type OutputLoss } from './audio/engine';
 import { BEAT_FX, HOLD_FX } from './audio/roomFx';
 import { clamp } from './audio/theory';
-import { PITCH_RANGE, STEPS, getInstrument, noteFor, type InstrumentKind } from './data/instruments';
+import { PITCH_RANGE, STEPS, getInstrument, noteFor, type InstrumentKind, type RecKind } from './data/instruments';
 import { generateShuffleSteps, pickShuffleBpm } from './data/shuffle';
 import { useCue } from './hooks/useCue';
 import { useEvent } from './hooks/useEvent';
+import { useMidi } from './hooks/useMidi';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePads } from './hooks/usePads';
 import { usePatternHistory } from './hooks/usePatternHistory';
 import { usePerform } from './hooks/usePerform';
 import { useSequencer } from './hooks/useSequencer';
 import { useTileGestures } from './hooks/useTileGestures';
+import { NOTE_KEYS, noteKeys, offsetForMidi, recordHeld } from './lib/keys';
 import { LANES, homePitch, newLane, shuffleLanes, suggestKind, tuneNote, type Lane } from './lib/lanes';
 import { layersHaveSound, nextOffset, resolveKind, resolveNote, type PlayedNote } from './lib/layers';
 import { PAD_KEYS, nextPadOffset, recordPad, rowForPad, type Pad } from './lib/pads';
+import {
+  deleteRecording,
+  freeSlot,
+  loadRecordings,
+  padsWithStandIns,
+  recordingsVersion,
+  subscribeRecordings,
+  withStandIns,
+} from './lib/recordings';
 import { ROLL_SIZES } from './lib/roll';
 import {
   BPM_MAX,
@@ -48,6 +61,8 @@ import {
 type Page = 'beat' | 'layers' | 'pads';
 type PanelTab = 'sound' | 'fx';
 type PickerTarget = { page: Page; index: number };
+/** Where a new recording goes once it's made. Null when an old one is being edited. */
+type RecorderTarget = PickerTarget | 'new layer' | null;
 
 const PAGES: { id: Page; label: string }[] = [
   { id: 'beat', label: 'Beat' },
@@ -129,7 +144,7 @@ const indexOfKey = (keys: readonly string[], key: string) => keys.indexOf(key);
 export default function App() {
   const engine = getAudioEngine();
   const [boot] = useState(readBootState);
-  const { pattern, canUndo, canRedo, apply: applyPattern, beginGesture, endGesture, undo, redo } = usePatternHistory(
+  const { pattern, canUndo, canRedo, apply: applyPattern, beginGesture, releaseGesture, endGesture, undo, redo } = usePatternHistory(
     boot.pattern,
   );
   const patternRef = useRef(pattern);
@@ -153,6 +168,11 @@ export default function App() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [cueOpen, setCueOpen] = useState(false);
   const [picker, setPicker] = useState<PickerTarget | null>(null);
+  const [recorder, setRecorder] = useState<{ kind: RecKind; target: RecorderTarget } | null>(null);
+  const soundsVersion = useSyncExternalStore(subscribeRecordings, recordingsVersion);
+  useEffect(() => {
+    void loadRecordings();
+  }, []);
   const pickerAnchorRef = useRef<HTMLElement | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [audio, setAudio] = useState<AudioStatus>(() => engine.getStatus());
@@ -384,8 +404,8 @@ export default function App() {
     if (!recordingRef.current) return;
     recordingRef.current = false;
     setRecording(false);
-    endGesture();
-  }, [endGesture]);
+    releaseGesture();
+  }, [releaseGesture]);
 
   const handleRecord = async () => {
     if (recordingRef.current) {
@@ -458,6 +478,7 @@ export default function App() {
     patternRef,
     apply: applyPattern,
     beginGesture,
+    releaseGesture,
     endGesture,
     selectTile,
     preview: triggerEffective,
@@ -506,15 +527,29 @@ export default function App() {
     );
   });
 
-  /** Hold a layer's sound for as long as the pointer is down. */
-  const auditionRef = useRef<HeldVoice | null>(null);
-  const auditionLane = useEvent((index: number, offset: number | null) => {
-    auditionRef.current?.stop();
-    auditionRef.current = null;
-    if (offset === null || isPlaying || !engine.isUnlocked()) return;
+  /** Sounds held by fingers and keys, one per finger or key. */
+  const voicesRef = useRef(new Map<string | number, HeldVoice>());
+  const holdVoice = useEvent((id: string | number, kind: InstrumentKind, offset: number) => {
+    voicesRef.current.get(id)?.stop();
+    voicesRef.current.delete(id);
+    if (!engine.isUnlocked()) return;
+    const note = resolveKind(patternRef.current, kind, offset);
+    const voice = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord);
+    if (voice) voicesRef.current.set(id, voice);
+  });
+  const dropVoice = useEvent((id: string | number) => {
+    voicesRef.current.get(id)?.stop();
+    voicesRef.current.delete(id);
+  });
+
+  /** Hold a layer's sound for as long as the finger is down. */
+  const auditionLane = useEvent((finger: number, index: number, offset: number | null) => {
+    if (offset === null || isPlaying) {
+      dropVoice(finger);
+      return;
+    }
     const { kind, pitch } = patternRef.current.lanes[index];
-    const note = resolveKind(patternRef.current, kind, pitch + offset);
-    auditionRef.current = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord);
+    holdVoice(finger, kind, pitch + offset);
   });
 
   const selectLane = useEvent((next: LaneSelection, quiet = false) => {
@@ -537,6 +572,76 @@ export default function App() {
     );
     if (lane && !isPlaying) playKind(lane.kind, heldNote ? lane.pitch + value : value);
   };
+
+  /* ----------------------------- keys ----------------------------- */
+
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [keysOctave, setKeysOctave] = useState<-1 | 0>(0);
+  const wideKeys = useMediaQuery('(min-width: 1000px)');
+  const keysShown = page === 'layers' && keysOpen && lane !== undefined;
+  const keyList = keysShown ? noteKeys(pattern, lane.kind, wideKeys, keysOctave) : [];
+  // The computer's home row starts on the home note, wherever that is on screen.
+  const firstKey = wideKeys ? Math.max(0, keyList.findIndex((key, index) => key.isHome && index > 0)) : 0;
+  const keysHeldRef = useRef(new Map<string, { lane: number; offset: number; start: number | null }>());
+  const [keysDown, setKeysDown] = useState<ReadonlySet<number>>(new Set());
+  const showKeysDown = () => setKeysDown(new Set([...keysHeldRef.current.values()].map((key) => key.offset)));
+
+  const pressKey = useEvent((id: string, offset: number) => {
+    const target = patternRef.current.lanes[laneSelection.lane];
+    if (!target || keysHeldRef.current.has(id)) return;
+    keysHeldRef.current.set(id, { lane: laneSelection.lane, offset, start: recordingRef.current ? nearestStep() : null });
+    showKeysDown();
+    if (engine.isUnlocked()) {
+      holdVoice(id, target.kind, offset);
+      return;
+    }
+    void engine.unlock().then((ok) => {
+      if (ok && keysHeldRef.current.has(id)) holdVoice(id, target.kind, offset);
+    });
+  });
+  const releaseKey = useEvent((id: string) => {
+    const held = keysHeldRef.current.get(id);
+    if (!held) return;
+    keysHeldRef.current.delete(id);
+    dropVoice(id);
+    showKeysDown();
+    const end = held.start === null ? null : nearestStep();
+    if (held.start === null || end === null) return;
+    const { lane: index, start, offset } = held;
+    applyPattern((latest) => recordHeld(latest, index, start, end - start, offset), { coalesce: 'record' });
+  });
+  const releaseKeys = useEvent(() => [...keysHeldRef.current.keys()].forEach(releaseKey));
+  useEffect(() => {
+    window.addEventListener('blur', releaseKeys);
+    return () => window.removeEventListener('blur', releaseKeys);
+  }, [releaseKeys]);
+  const closeKeys = () => {
+    releaseKeys();
+    stopRecording();
+    setKeysOpen(false);
+  };
+
+  const dialogOpen = infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
+  /** A plugged-in keyboard plays whatever the page is about: pads, the selected layer or the selected row. */
+  const midi = useMidi((note, isDown) => {
+    const id = `midi-${note}`;
+    if (!isDown) {
+      releaseKey(id);
+      if (note >= 36 && note < 52) pads.release(note - 36);
+      return;
+    }
+    if (recorder) return;
+    if (page === 'pads') {
+      // Pad controllers send 36 to 51 for their sixteen pads.
+      if (note >= 36 && note < 52) pads.press(note - 36);
+      return;
+    }
+    const kind = page === 'layers' ? lane?.kind : pattern.rowInstruments[selection.row];
+    if (!kind) return;
+    const { offset } = resolveKind(pattern, kind, offsetForMidi(kind, pattern.key, note));
+    if (page === 'layers') pressKey(id, offset);
+    else playKind(kind, offset);
+  });
 
   const toggleLaneMute = useEvent((index: number) => {
     endGesture();
@@ -649,6 +754,65 @@ export default function App() {
     (index: number, anchor: HTMLElement) => openPicker({ page: 'layers', index }, anchor),
     [openPicker],
   );
+
+  /* ----------------------------- your own sounds ----------------------------- */
+
+  const openRecorder = (target: RecorderTarget) => {
+    const kind = freeSlot();
+    if (!kind) {
+      notify('You have eight recordings, the most it keeps. Delete one from the sound menu first.');
+      return;
+    }
+    stopRecording();
+    setPicker(null);
+    setRecorder({ kind, target });
+  };
+  const recordForPicker = () => picker && openRecorder(picker);
+
+  /** Put a fresh take where it was asked for. */
+  const placeRecording = (kind: RecKind) => {
+    const target = recorder?.target;
+    if (!target) return;
+    if (target === 'new layer') {
+      insertLane(patternRef.current.lanes.length, newLane(kind, patternRef.current.key));
+      setRecorder({ kind, target: { page: 'layers', index: patternRef.current.lanes.length } });
+    } else if (target.page === 'pads') {
+      pads.setPad(target.index, { kind, offset: 0 });
+    } else if (target.page === 'layers') {
+      const { key } = patternRef.current;
+      editLane(target.index, (current) => ({ ...current, kind, pitch: homePitch(kind, key) }));
+    } else {
+      endGesture();
+      applyPattern((current) => ({
+        ...current,
+        rowInstruments: current.rowInstruments.map((item, row) => (row === target.index ? kind : item)),
+      }));
+    }
+  };
+
+  const playRecording = (kind: RecKind) => {
+    engine.stopRinging();
+    void engine.unlock().then((ok) => {
+      if (ok) engine.triggerPreview(kind, 0, 0.2, 0.95, previewBusRef.current);
+    });
+  };
+
+  const removeRecording = (kind: RecKind) => {
+    const { name } = getInstrument(kind);
+    endGesture();
+    applyPattern((current) => withStandIns(current, kind));
+    pads.setAll(padsWithStandIns(pads.pads, kind));
+    setRecorder(null);
+    void deleteRecording(kind);
+    notify(`${name} deleted. A built-in sound takes its place.`);
+  };
+
+  /** Speakers playing into the microphone would end up in the take. */
+  const handleListen = (listening: boolean) => {
+    if (listening && !cueOn) pauseSequencer();
+    if (listening) engine.stopRinging();
+    engine.setMuted(listening ? true : muted);
+  };
 
   const closePicker = useCallback(() => {
     const anchor = pickerAnchorRef.current;
@@ -827,7 +991,9 @@ export default function App() {
 
   const handleShare = async () => {
     try {
-      const token = encodeShare(patternRef.current);
+      // Audio is far too big for a link, so built-in sounds travel in place of recordings.
+      const shared = withStandIns(patternRef.current);
+      const token = encodeShare(shared);
       const url = `${window.location.origin}${window.location.pathname}${window.location.search}#p=${token}`;
       let copied = false;
       if (navigator.clipboard?.writeText) {
@@ -854,7 +1020,11 @@ export default function App() {
         }
       }
       if (copied) {
-        notify('Link copied. Send it to someone.');
+        notify(
+          shared === patternRef.current
+            ? 'Link copied. Send it to someone.'
+            : 'Link copied. Your recordings stay on this device, so the link uses built-in sounds for them.',
+        );
       } else {
         window.history.replaceState(null, '', `#p=${token}`);
         notify('The link is in the address bar. Copy it from there.');
@@ -868,7 +1038,7 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (infoOpen || toolsOpen || cueOpen || picker !== null) return;
+      if (dialogOpen) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const tag = target?.tagName;
       const isTextEntry =
@@ -923,6 +1093,13 @@ export default function App() {
             perform.holdRoll(roll.size, perform.latch ? perform.rollSize !== roll.size : true);
           }
           if (fx || roll) return;
+          if (keysShown) {
+            const index = indexOfKey(NOTE_KEYS, key);
+            const noteKey = index >= 0 ? keyList[firstKey + index] : undefined;
+            if (noteKey && !event.repeat) pressKey(`computer-${key}`, noteKey.offset);
+            // While the keys are open, their letters are notes and nothing else.
+            if (index >= 0) return;
+          }
         }
         if (event.repeat) return;
         if (key === 'm') setMuted((current) => !current);
@@ -938,6 +1115,7 @@ export default function App() {
     const handleKeyUp = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
       pads.release(indexOfKey(PAD_KEYS, key));
+      releaseKey(`computer-${key}`);
       if (perform.latch) return;
       const fx = HOLD_FX[indexOfKey(FX_KEYS, key)];
       const roll = ROLL_SIZES[indexOfKey(ROLL_KEYS, key)];
@@ -953,11 +1131,12 @@ export default function App() {
   });
 
   useEffect(() => {
+    const voices = voicesRef.current;
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
       if (triggerTimerRef.current) window.clearTimeout(triggerTimerRef.current);
-      auditionRef.current?.stop();
+      voices.forEach((voice) => voice.stop());
     };
   }, []);
 
@@ -965,7 +1144,9 @@ export default function App() {
     if (next === page) return;
     stopRecording();
     pads.releaseAll();
-    auditionLane(0, null);
+    releaseKeys();
+    voicesRef.current.forEach((voice) => voice.stop());
+    voicesRef.current.clear();
     // A key held while changing page would never see its release.
     if (!perform.latch) perform.release();
     setPage(next);
@@ -1094,6 +1275,8 @@ export default function App() {
         <main className="stage">
           {page === 'beat' && (
             <Board
+              // Names and notes of recordings live outside the pattern, so a change to one redraws the rows.
+              key={soundsVersion}
               pattern={pattern}
               heads={heads}
               followDraft={cueOn}
@@ -1105,6 +1288,7 @@ export default function App() {
           )}
           {page === 'layers' && (
             <LanesView
+              key={soundsVersion}
               pattern={pattern}
               heads={heads}
               followDraft={cueOn}
@@ -1112,9 +1296,12 @@ export default function App() {
               compact={isSmall}
               onEdit={editLane}
               onGestureStart={beginGesture}
-              onGestureEnd={endGesture}
+              onGestureEnd={releaseGesture}
               onSelect={selectLane}
               onAdd={addLane}
+              onRecordSound={() => openRecorder('new layer')}
+              keysOpen={keysOpen}
+              onToggleKeys={() => (keysOpen ? closeKeys() : setKeysOpen(true))}
               onDuplicate={duplicateLane}
               onDelete={deleteLane}
               onOpenPicker={openLanePicker}
@@ -1129,6 +1316,24 @@ export default function App() {
               recording={recording}
               showKeys={hasKeyboard}
               onOpenPicker={(index, anchor) => openPicker({ page: 'pads', index }, anchor)}
+              onRecordSound={(index) => openRecorder({ page: 'pads', index })}
+            />
+          )}
+          {keysShown && (
+            <NoteKeys
+              name={getInstrument(lane.kind).name}
+              color={getInstrument(lane.kind).color}
+              keys={keyList}
+              firstKey={firstKey}
+              down={keysDown}
+              octave={wideKeys ? null : keysOctave}
+              recording={recording}
+              showKeys={hasKeyboard}
+              onOctave={setKeysOctave}
+              onRecord={() => void handleRecord()}
+              onPress={pressKey}
+              onRelease={releaseKey}
+              onClose={closeKeys}
             />
           )}
         </main>
@@ -1151,7 +1356,7 @@ export default function App() {
                   onCueVolume={cue.setVolume}
                   onMute={handleMuteToggle}
                   onGestureStart={beginGesture}
-                  onGestureEnd={endGesture}
+                  onGestureEnd={releaseGesture}
                 />
               ) : (
                 <FxPanel perform={perform} isPlaying={isPlaying} showKeys={hasKeyboard && page !== 'pads'} />
@@ -1177,9 +1382,9 @@ export default function App() {
                 <Square size={13} fill="currentColor" stroke="none" aria-hidden="true" />
               </button>
               {page === 'pads' ? (
-                <button type="button" className="key hasText recordKey" aria-pressed={recording} aria-label="Record" onClick={() => void handleRecord()}>
+                <button type="button" className="key hasText recordKey" aria-pressed={recording} aria-label="Record pads" title="Write your pad hits onto the tiles" onClick={() => void handleRecord()}>
                   <i aria-hidden="true" />
-                  <span>Record</span>
+                  <span>Record pads</span>
                 </button>
               ) : (
                 <button
@@ -1220,10 +1425,25 @@ export default function App() {
         </div>
       )}
 
-      {pickerContent && <InstrumentPicker {...pickerContent} anchor={pickerAnchorRef.current} onClose={closePicker} />}
+      {pickerContent && <InstrumentPicker {...pickerContent} anchor={pickerAnchorRef.current} onRecord={recordForPicker} onShape={(kind) => {
+            setPicker(null);
+            setRecorder({ kind, target: null });
+          }} onClose={closePicker} />}
+
+      {recorder && (
+        <SoundRecorder
+          kind={recorder.kind}
+          onListen={handleListen}
+          onTake={placeRecording}
+          onPlay={playRecording}
+          onDelete={removeRecording}
+          onClose={() => setRecorder(null)}
+        />
+      )}
 
       {toolsOpen && (
         <ToolsDrawer
+          midi={midi}
           canUndo={canUndo}
           canRedo={canRedo}
           hoverSound={hoverSound}

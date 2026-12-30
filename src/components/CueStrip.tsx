@@ -24,19 +24,19 @@ export function CueStrip({ cue, draftBpm, isPlaying, rowName, onRevert, onOpenPa
         {status}
       </span>
       {cue.headphonesLost && (
-        <button type="button" className="cueBtn" onClick={onOpenPanel}>
+        <button type="button" className="key hasText" onClick={onOpenPanel}>
           Reconnect
         </button>
       )}
-      <button type="button" className="cueBtn" aria-pressed={cue.solo} onClick={cue.toggleSolo}>
+      <button type="button" className="key hasText" aria-pressed={cue.solo} onClick={cue.toggleSolo}>
         Solo {rowName}
       </button>
-      <button type="button" className="cueBtn" disabled={!cue.isDirty} onClick={onRevert}>
+      <button type="button" className="key hasText" disabled={!cue.isDirty} onClick={onRevert}>
         Undo to live
       </button>
       <button
         type="button"
-        className="cueBtn is-main"
+        className={`key hasText is-bone dropKey ${cue.armed ? 'is-armed' : ''}`}
         disabled={!cue.isDirty && !cue.armed}
         onClick={() => cue.drop(isPlaying)}
         title="Send your edits to the room (D)"

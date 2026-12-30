@@ -11,6 +11,7 @@ import {
   requestOutputs,
   type OutputDevice,
 } from '../audio/outputs';
+import { BarSlider } from './BarSlider';
 import type { CueApi } from '../hooks/useCue';
 
 interface CuePanelProps {
@@ -77,7 +78,7 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
       <div className="cueBody">
         <div className="cueTop">
           <h2 id="cue-title">Headphone cue</h2>
-          <button type="button" className="modalClose" onClick={onClose} aria-label="Close headphone cue">
+          <button type="button" className="key" onClick={onClose} aria-label="Close headphone cue">
             <X size={18} />
           </button>
         </div>
@@ -104,7 +105,7 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
                     ? 'Your browser will ask which output to allow. Pick your headphones.'
                     : 'Your browser calls this microphone access. We only use it to find your headphones, and never record.'}
                 </p>
-                <button type="button" className="cueBtn" disabled={busy} onClick={() => void findDevices()}>
+                <button type="button" className="key hasText" disabled={busy} onClick={() => void findDevices()}>
                   {devices.length ? 'Find devices again' : 'Find my devices'}
                 </button>
                 {devices.length > 0 && (
@@ -136,7 +137,7 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
                     )}
                     <button
                       type="button"
-                      className="cueBtn is-main"
+                      className="key hasText is-bone"
                       disabled={busy || !headphonesId}
                       onClick={() => void run(() => cue.connect({ mode: 'devices', roomId, headphonesId }))}
                     >
@@ -153,7 +154,7 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
                 </p>
                 <button
                   type="button"
-                  className="cueBtn is-main"
+                  className="key hasText is-bone"
                   disabled={busy}
                   onClick={() => void run(() => cue.connect({ mode: 'split' }))}
                 >
@@ -167,30 +168,39 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
         {isOn && !cue.headphonesLost && (
           <>
             <div className="cueTests">
-              <button type="button" className="cueBtn" onClick={() => onTest('live')}>
+              <button type="button" className="key hasText" onClick={() => onTest('live')}>
                 Test room
               </button>
-              <button type="button" className="cueBtn" onClick={() => onTest('cue')}>
+              <button type="button" className="key hasText" onClick={() => onTest('cue')}>
                 Test headphones
               </button>
             </div>
-            <label className="cueField">
-              Headphone volume
-              <input type="range" min={0} max={1} step={0.01} value={cue.volume} onChange={(event) => cue.setVolume(Number(event.target.value))} />
-            </label>
+            <BarSlider
+              label="Headphone volume"
+              valueText={`${Math.round(cue.volume * 100)}%`}
+              value={Math.round(cue.volume * 100)}
+              min={0}
+              max={100}
+              onChange={(value) => cue.setVolume(value / 100)}
+            />
             {cue.mode === 'devices' && (
               <>
-                <label className="cueField">
-                  Timing: {cue.syncMs === 0 ? 'no delay' : cue.syncMs > 0 ? `room delayed ${cue.syncMs} ms` : `headphones delayed ${-cue.syncMs} ms`}
-                  <input
-                    type="range"
-                    min={-MAX_SYNC_MS}
-                    max={MAX_SYNC_MS}
-                    step={5}
-                    value={cue.syncMs}
-                    onChange={(event) => cue.setSyncMs(Number(event.target.value))}
-                  />
-                </label>
+                <BarSlider
+                  label="Timing"
+                  valueText={
+                    cue.syncMs === 0
+                      ? 'No delay'
+                      : cue.syncMs > 0
+                        ? `Room +${cue.syncMs} ms`
+                        : `Headphones +${-cue.syncMs} ms`
+                  }
+                  value={cue.syncMs}
+                  min={-MAX_SYNC_MS}
+                  max={MAX_SYNC_MS}
+                  step={5}
+                  origin={0}
+                  onChange={cue.setSyncMs}
+                />
                 <p className="cueHint">Play the loop and listen to both. If the headphones are late, move right until they line up.</p>
               </>
             )}
@@ -199,7 +209,7 @@ export function CuePanel({ cue, onTest, onClose }: CuePanelProps) {
 
         {isOn && (
           <>
-            <button type="button" className="cueBtn" onClick={cue.disconnect}>
+            <button type="button" className="key hasText" onClick={cue.disconnect}>
               Turn off cue
             </button>
             <p className="cueHint">Turning cue off sends your current edits to the room.</p>

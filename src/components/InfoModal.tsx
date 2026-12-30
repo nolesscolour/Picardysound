@@ -7,24 +7,20 @@ interface InfoModalProps {
 
 const MOVES = [
   {
-    number: '01',
-    title: 'Paint',
-    body: 'Click, tap, or drag across tiles to place notes. Every row is its own voice; columns are 16th-note steps grouped into four beats. Empty tiles are silent, lit tiles play.',
+    title: 'Paint a beat',
+    body: 'Click or drag across tiles. Each row is one sound and each column is a step in time. Lit tiles play.',
   },
   {
-    number: '02',
-    title: 'Swap voices',
-    body: 'Tap the name at the start of any row — or the ROW bar on a phone — to choose a new instrument. Try house kit staples like House Kick, Acid Bass and Rave Stab, or softer keys and textures. Tiles stay put.',
+    title: 'Swipe to tune',
+    body: 'Drag a lit tile up or down to change its note. On a phone, hold it first. With a scale on, every note stays in key.',
   },
   {
-    number: '03',
-    title: 'Tune & mute',
-    body: 'Pick Instrument to transpose a whole row, or Tile to fine-tune just one step. Coral pills mark tuned rows; coral tile corners mark per-tile overrides. Press M beside any row to silence it without turning its tiles off. With a scale on, notes always land in key.',
+    title: 'Swap sounds',
+    body: 'Press a name at the start of a row to pick another sound. Colour shows the kind: drums, bass, keys or texture. M mutes the row and keeps its tiles.',
   },
   {
-    number: '04',
-    title: 'Build & share',
-    body: 'Set the loop to 1, 2 or 4 bars, add swing, or Shuffle a fresh groove. The headphones button lets you hear edits before the room does. The menu has undo, share, clear and full screen. Everything autosaves on this device.',
+    title: 'Cue, then drop',
+    body: 'Connect headphones with Cue to hear your edits before the room does. The screen shows both loops. Press Drop to swap yours in on the next bar.',
   },
 ];
 
@@ -32,6 +28,7 @@ const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['Space'], label: 'Play / pause' },
   { keys: ['←', '→', '↑', '↓'], label: 'Move through tiles' },
   { keys: ['Enter'], label: 'Toggle focused tile' },
+  { keys: ['Alt', '↑ ↓'], label: 'Tune focused tile' },
   { keys: ['Shift', 'Click'], label: 'Select a tile without toggling' },
   { keys: ['⌘/Ctrl', 'Z'], label: 'Undo' },
   { keys: ['⌘/Ctrl', '⇧', 'Z'], label: 'Redo' },
@@ -95,18 +92,16 @@ export function InfoModal({ onClose }: InfoModalProps) {
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="info-title" ref={dialogRef}>
         <div className="modalTop">
           <div>
-            <span className="eyebrow">Field guide</span>
-            <h2 id="info-title">A pocket groovebox in four moves.</h2>
+            <h2 id="info-title">How it works</h2>
           </div>
-          <button type="button" className="modalClose" onClick={onClose} aria-label="Close field guide" ref={closeRef}>
+          <button type="button" className="key" onClick={onClose} aria-label="Close field guide" ref={closeRef}>
             <X size={18} />
           </button>
         </div>
 
         <div className="howGrid">
           {MOVES.map((move) => (
-            <section className="howCard" key={move.number}>
-              <span className="howNum">{move.number}</span>
+            <section className="howCard" key={move.title}>
               <h3>{move.title}</h3>
               <p>{move.body}</p>
             </section>
@@ -131,7 +126,7 @@ export function InfoModal({ onClose }: InfoModalProps) {
 
         <div className="modalFoot">
           <p>Picardysound saves your loop, row voices and settings on this device automatically. Nothing leaves your browser.</p>
-          <button type="button" className="primaryBtn" onClick={onClose}>
+          <button type="button" className="key hasText is-bone" onClick={onClose}>
             Back to the tiles
           </button>
         </div>

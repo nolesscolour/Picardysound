@@ -53,6 +53,14 @@ export const CATEGORY_LABELS: Record<InstrumentCategory, string> = {
   texture: 'Perc & texture',
 };
 
+/** Colour means the kind of sound, and nothing else in the interface uses these. */
+export const FAMILY_COLORS = {
+  drums: '#f2ad4e',
+  bass: '#f0604f',
+  keys: '#8f98ff',
+  texture: '#5ecab5',
+} as const;
+
 export const INSTRUMENTS: Instrument[] = [
   /* ------------------------------- house kit ------------------------------- */
   {
@@ -67,7 +75,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.62,
     reverbSend: 0.03,
     sustainSteps: 1,
-    color: '#f2643f',
+    color: FAMILY_COLORS.drums,
   },
   {
     id: 'clap',
@@ -81,7 +89,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.44,
     reverbSend: 0.16,
     sustainSteps: 1,
-    color: '#f29d38',
+    color: FAMILY_COLORS.drums,
   },
   {
     id: 'hat',
@@ -95,7 +103,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.25,
     reverbSend: 0.05,
     sustainSteps: 0.5,
-    color: '#ecc84b',
+    color: FAMILY_COLORS.drums,
   },
   {
     id: 'ohat',
@@ -109,7 +117,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.24,
     reverbSend: 0.12,
     sustainSteps: 1.5,
-    color: '#f0b84a',
+    color: FAMILY_COLORS.drums,
   },
   {
     id: 'acid',
@@ -123,7 +131,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.42,
     reverbSend: 0.05,
     sustainSteps: 2,
-    color: '#a4c639',
+    color: FAMILY_COLORS.bass,
   },
   {
     id: 'organ',
@@ -137,7 +145,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.32,
     reverbSend: 0.34,
     sustainSteps: 3,
-    color: '#48a868',
+    color: FAMILY_COLORS.keys,
   },
   {
     id: 'stab',
@@ -151,7 +159,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.27,
     reverbSend: 0.45,
     sustainSteps: 2,
-    color: '#e56b9f',
+    color: FAMILY_COLORS.keys,
   },
   /* ----------------------------- keys & synth ----------------------------- */
   {
@@ -166,7 +174,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.32,
     reverbSend: 0.55,
     sustainSteps: 3,
-    color: '#f2b84b',
+    color: FAMILY_COLORS.keys,
   },
   {
     id: 'bells',
@@ -180,7 +188,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.25,
     reverbSend: 0.72,
     sustainSteps: 6,
-    color: '#f0d264',
+    color: FAMILY_COLORS.keys,
   },
   {
     id: 'piano',
@@ -194,7 +202,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.33,
     reverbSend: 0.42,
     sustainSteps: 4,
-    color: '#4f95b8',
+    color: FAMILY_COLORS.keys,
   },
   {
     id: 'guitar',
@@ -208,7 +216,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.32,
     reverbSend: 0.32,
     sustainSteps: 2.5,
-    color: '#c88a52',
+    color: FAMILY_COLORS.keys,
   },
   {
     id: 'pad',
@@ -222,7 +230,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.2,
     reverbSend: 0.6,
     sustainSteps: 10,
-    color: '#8f7bd8',
+    color: FAMILY_COLORS.texture,
   },
   {
     id: 'breath',
@@ -236,7 +244,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.28,
     reverbSend: 0.68,
     sustainSteps: 8,
-    color: '#78c2cf',
+    color: FAMILY_COLORS.texture,
   },
   {
     id: 'drone',
@@ -250,7 +258,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.26,
     reverbSend: 0.5,
     sustainSteps: 12,
-    color: '#5d7fb5',
+    color: FAMILY_COLORS.texture,
   },
   {
     id: 'bass',
@@ -264,7 +272,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.42,
     reverbSend: 0.06,
     sustainSteps: 3,
-    color: '#d0973c',
+    color: FAMILY_COLORS.bass,
   },
   /* ---------------------------- perc & texture ---------------------------- */
   {
@@ -279,7 +287,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.28,
     reverbSend: 0.6,
     sustainSteps: 2.5,
-    color: '#6fb6c9',
+    color: FAMILY_COLORS.texture,
   },
   {
     id: 'shaker',
@@ -293,7 +301,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.25,
     reverbSend: 0.22,
     sustainSteps: 1.5,
-    color: '#c9a86a',
+    color: FAMILY_COLORS.drums,
   },
   {
     id: 'rim',
@@ -307,7 +315,7 @@ export const INSTRUMENTS: Instrument[] = [
     level: 0.3,
     reverbSend: 0.2,
     sustainSteps: 0.75,
-    color: '#d77a54',
+    color: FAMILY_COLORS.drums,
   },
 ];
 

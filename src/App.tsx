@@ -1,29 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Square } from 'lucide-react';
-import { BarNav } from './components/BarNav';
 import { Board, TransposedBoard, type Cell } from './components/Board';
 import { ControlDeck, type PitchScope } from './components/Controls';
 import { CuePanel } from './components/CuePanel';
 import { CueStrip } from './components/CueStrip';
 import { InfoModal } from './components/InfoModal';
+import { NoteReadout, Lettering } from './components/Lettering';
+import { LoopScreen } from './components/LoopScreen';
 import { InstrumentPicker } from './components/InstrumentPicker';
 import { ToolsDrawer } from './components/ToolsDrawer';
 import { getAudioEngine, type AudioStatus, type Bus, type OutputLoss } from './audio/engine';
 import { clamp } from './audio/theory';
-import { PITCH_RANGE, STEPS, getInstrument, type InstrumentKind } from './data/instruments';
+import { PITCH_RANGE, STEPS, getInstrument, noteFor, type InstrumentKind } from './data/instruments';
 import { generateShuffleSteps, pickShuffleBpm } from './data/shuffle';
 import { useCue } from './hooks/useCue';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePatternHistory } from './hooks/usePatternHistory';
 import { useSequencer } from './hooks/useSequencer';
+import { SWIPE_START, swipeNotches } from './lib/swipe';
 import { layersHaveSound, nextOffset, resolveNote, type PlayedNote } from './lib/layers';
 import {
+  BAR_CHOICES,
   BPM_MAX,
   BPM_MIN,
   barsIn,
   countActiveTiles,
-  countAllPitchEdits,
   createDefaultState,
   decodeShare,
   encodeShare,
@@ -176,11 +178,9 @@ export default function App() {
     if (boot.notice) notify(boot.notice);
   }, [boot, notify]);
 
-  // Arm audio on the first gesture of any kind. The ARM pill runs its own
-  // unlock inside onClick so arming can never double as an accidental mute.
+  // Browsers only allow sound after a gesture, so the first one of any kind arms it.
   useEffect(() => {
-    const arm = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('.pulsePill')) return;
+    const arm = () => {
       if (!engine.isUnlocked()) void engine.unlock();
     };
     window.addEventListener('pointerdown', arm, { capture: true, passive: true });
@@ -325,13 +325,9 @@ export default function App() {
 
   /* ----------------------------- derived pitch context ----------------------------- */
 
-  const activeCount = countActiveTiles(pattern.tiles);
-  const pitchEditCount = countAllPitchEdits(pattern);
-  const mutedCount = pattern.rowMuted.filter(Boolean).length;
   const selectedInst = getInstrument(pattern.rowInstruments[selection.row]);
   const rowOffset = pattern.rowPitch[selection.row];
   const tileOffset = pattern.cellPitch[selection.row][selection.step];
-  const effectiveOffset = rowOffset + (tileOffset ?? 0);
   const activeScopeOffset = pitchScope === 'row' ? rowOffset : (tileOffset ?? 0);
 
   /* ----------------------------- tile editing ----------------------------- */
@@ -346,6 +342,117 @@ export default function App() {
   }, []);
 
   const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  /** The tile being swiped, and where to float its note. */
+  const [swipe, setSwipe] = useState<{ row: number; step: number; x: number; y: number } | null>(null);
+  const swipingRef = useRef(false);
+  // On scrolling layouts a held tile takes over the touch, so the page must not scroll under it.
+  useEffect(() => {
+    const hold = (event: TouchEvent) => {
+      if (swipingRef.current && event.cancelable) event.preventDefault();
+    };
+    document.addEventListener('touchmove', hold, { passive: false });
+    return () => document.removeEventListener('touchmove', hold);
+  }, []);
+
+  /** Move one tile to the next note up or down. Returns false at the end of the range. */
+  const stepTilePitch = (row: number, step: number, direction: 1 | -1, options: { history?: boolean; coalesce?: string }) => {
+    let moved = false;
+    // Read from the updater, not the last render: a fast swipe takes several steps between renders.
+    applyPattern((current) => {
+      const value = nextOffset(current, row, step, direction, PITCH_RANGE);
+      if (value === null) return current;
+      moved = true;
+      return {
+        ...current,
+        cellPitch: current.cellPitch.map((cells, r) =>
+          r === row ? cells.map((item, s) => (s === step ? (value === 0 ? null : value) : item)) : cells,
+        ),
+      };
+    }, options);
+    return moved;
+  };
+
+  const handleTuneTile = (row: number, step: number, direction: 1 | -1) => {
+    selectTile(row, step, 'tile');
+    if (stepTilePitch(row, step, direction, { coalesce: `pitch:tile:${row}:${step}` })) triggerEffective(row, step, 0);
+  };
+
+  /** Follow one pointer up and down until it lifts, one note per notch. The whole swipe is a single undo. */
+  const startSwipe = (pointerId: number, row: number, step: number, startY: number) => {
+    dragCleanupRef.current?.();
+    selectTile(row, step, 'tile');
+    beginGesture();
+    swipingRef.current = true;
+    const box = document.getElementById(`tile-${row}-${step}`)?.getBoundingClientRect();
+    setSwipe({ row, step, x: box ? box.left + box.width / 2 : 0, y: box ? box.top : startY });
+    void engine.unlock();
+    let done = 0;
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      const target = swipeNotches(startY, event.clientY);
+      let changed = false;
+      while (done !== target) {
+        const direction = target > done ? 1 : -1;
+        if (!stepTilePitch(row, step, direction, { history: false })) break;
+        done += direction;
+        changed = true;
+      }
+      if (changed) triggerEffective(row, step, 0);
+    };
+    const finish = (event?: PointerEvent) => {
+      if (event && event.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      dragCleanupRef.current = null;
+      swipingRef.current = false;
+      setSwipe(null);
+      endGesture();
+    };
+    dragCleanupRef.current = finish;
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
+
+  /** Paint or erase every tile the pointer crosses. */
+  const startPaint = (pointerId: number, row: number, step: number, value: boolean) => {
+    dragCleanupRef.current?.();
+    beginGesture();
+    const visited = new Set<number>();
+    const applyCell = (nextRow: number, nextStep: number) => {
+      const id = nextRow * loopSteps + nextStep;
+      if (visited.has(id)) return;
+      visited.add(id);
+      selectTile(nextRow, nextStep, 'auto');
+      applyPattern((current) => withTile(current, nextRow, nextStep, value), { history: false });
+      if (value) triggerEffective(nextRow, nextStep, 25);
+    };
+    applyCell(row, step);
+    if (value) {
+      void engine.unlock().then((ok) => {
+        if (ok) triggerEffective(row, step, 0);
+      });
+    }
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tile]');
+      if (tile) applyCell(Number(tile.dataset.row), Number(tile.dataset.step));
+    };
+    const finish = (event?: PointerEvent) => {
+      if (event && event.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      dragCleanupRef.current = null;
+      endGesture();
+    };
+    dragCleanupRef.current = finish;
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
 
   /** Single, discrete toggle used for touch taps, keyboard and assistive activation. */
   const toggleTileFromPointer = (row: number, step: number) => {
@@ -374,89 +481,57 @@ export default function App() {
       return;
     }
 
-    // Touch: wait for release so a swipe that scrolls the page never paints a tile.
-    // Vertical panning is left to the browser.
-    if (event.pointerType === 'touch') {
-      dragCleanupRef.current?.();
-      const pointerId = event.pointerId;
-      const startX = event.clientX;
-      const startY = event.clientY;
-      const slop = 10;
-      let settled = false;
-      const detach = () => {
-        window.removeEventListener('pointermove', onTouchMove);
-        window.removeEventListener('pointerup', onTouchUp);
-        window.removeEventListener('pointercancel', onTouchCancel);
-        if (dragCleanupRef.current === detach) dragCleanupRef.current = null;
-      };
-      function onTouchMove(moveEvent: PointerEvent) {
-        if (moveEvent.pointerId !== pointerId || settled) return;
-        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > slop) {
-          settled = true;
-          detach();
-        }
-      }
-      function onTouchUp(upEvent: PointerEvent) {
-        if (upEvent.pointerId !== pointerId) return;
-        const wasTap = !settled && Math.hypot(upEvent.clientX - startX, upEvent.clientY - startY) <= slop;
-        settled = true;
-        detach();
-        if (wasTap) toggleTileFromPointer(row, step);
-      }
-      function onTouchCancel(cancelEvent: PointerEvent) {
-        if (cancelEvent.pointerId !== pointerId) return;
-        settled = true;
-        detach();
-      }
-      dragCleanupRef.current = detach;
-      window.addEventListener('pointermove', onTouchMove, { passive: true });
-      window.addEventListener('pointerup', onTouchUp);
-      window.addEventListener('pointercancel', onTouchCancel);
+    const { pointerId, clientX: startX, clientY: startY } = event;
+    const isOn = patternRef.current.tiles[row][step];
+    // Layouts that fit the window turn off touch scrolling on tiles, so fingers can paint and swipe like a mouse.
+    const pageScrolls = event.pointerType === 'touch' && getComputedStyle(event.currentTarget).touchAction !== 'none';
+
+    if (!isOn && !pageScrolls) {
+      if (event.pointerType === 'touch') event.currentTarget.releasePointerCapture?.(pointerId);
+      startPaint(pointerId, row, step, true);
       return;
     }
 
+    // Wait to see what this press becomes: a tap, a swipe to tune, a drag to erase, or a page scroll.
     dragCleanupRef.current?.();
-    selectTile(row, step, 'auto');
-    beginGesture();
-    const targetValue = !patternRef.current.tiles[row][step];
-    const visited = new Set<number>([row * loopSteps + step]);
-    const applyCell = (nextRow: number, nextStep: number) => {
-      applyPattern((current) => withTile(current, nextRow, nextStep, targetValue), { history: false });
-      if (targetValue) triggerEffective(nextRow, nextStep, 25);
-    };
-    applyCell(row, step);
-    if (targetValue) {
-      void engine.unlock().then((ok) => {
-        if (ok) triggerEffective(row, step, 0);
-      });
-    }
-
-    const drag = { pointerId: event.pointerId, visited };
-    const onMove = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== drag.pointerId) return;
-      const target = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
-      const element = target instanceof Element ? target.closest<HTMLElement>('[data-tile]') : null;
-      if (!element) return;
-      const nextRow = Number(element.dataset.row);
-      const nextStep = Number(element.dataset.step);
-      if (!Number.isInteger(nextRow) || !Number.isInteger(nextStep)) return;
-      const id = nextRow * loopSteps + nextStep;
-      if (drag.visited.has(id)) return;
-      drag.visited.add(id);
-      selectTile(nextRow, nextStep, 'auto');
-      applyCell(nextRow, nextStep);
-    };
-    const finish = () => {
+    if (event.pointerType === 'touch') event.currentTarget.releasePointerCapture?.(pointerId);
+    let holdTimer: number | null = null;
+    const detach = () => {
+      if (holdTimer !== null) window.clearTimeout(holdTimer);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      dragCleanupRef.current = null;
-      endGesture();
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      if (dragCleanupRef.current === detach) dragCleanupRef.current = null;
     };
-    dragCleanupRef.current = finish;
+    function onMove(move: PointerEvent) {
+      if (move.pointerId !== pointerId) return;
+      const dx = Math.abs(move.clientX - startX);
+      const dy = Math.abs(move.clientY - startY);
+      if (Math.max(dx, dy) < SWIPE_START) return;
+      detach();
+      if (pageScrolls) return;
+      if (dy > dx) startSwipe(pointerId, row, step, startY);
+      else startPaint(pointerId, row, step, false);
+    }
+    function onUp(up: PointerEvent) {
+      if (up.pointerId !== pointerId) return;
+      detach();
+      toggleTileFromPointer(row, step);
+    }
+    function onCancel(cancel: PointerEvent) {
+      if (cancel.pointerId === pointerId) detach();
+    }
+    if (pageScrolls && isOn) {
+      holdTimer = window.setTimeout(() => {
+        detach();
+        navigator.vibrate?.(8);
+        startSwipe(pointerId, row, step, startY);
+      }, 220);
+    }
+    dragCleanupRef.current = detach;
     window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
 
   const handleTileClick = (event: ReactMouseEvent<HTMLButtonElement>, row: number, step: number) => {
@@ -619,26 +694,6 @@ export default function App() {
     const next = !hoverSound;
     setHoverSound(next);
     notify(next ? 'Hover sound on — glide over tiles to listen.' : 'Hover sound off.');
-  };
-
-  const pulseArmGuardRef = useRef(false);
-  const notePulseGestureStart = () => {
-    pulseArmGuardRef.current = !engine.getStatus().unlocked;
-  };
-
-  const handlePulseClick = () => {
-    const startedLocked = pulseArmGuardRef.current;
-    pulseArmGuardRef.current = false;
-    const status = engine.getStatus();
-    if (startedLocked || !status.unlocked) {
-      if (status.muted) {
-        engine.setMuted(false);
-        setMuted(false);
-      }
-      void engine.unlock();
-      return;
-    }
-    setMuted((current) => !current);
   };
 
   const handleShuffle = () => {
@@ -823,85 +878,23 @@ export default function App() {
     onNavigate: handleNavigate,
     onOpenPicker: openPicker,
     onToggleMute: handleToggleRowMute,
+    onTuneTile: handleTuneTile,
   };
-
-  const pulseClass = !audio.unlocked ? 'is-locked' : muted ? 'is-muted' : 'is-live';
-  const pulseLabel = !audio.unlocked ? 'ARM' : muted ? 'MUTED' : 'LIVE';
-  const pulseAria = !audio.unlocked
-    ? 'Sound is waiting. Tap to arm audio'
-    : muted
-      ? 'Sound is muted. Unmute sound'
-      : 'Sound is live. Mute sound';
+  const swipeNote = swipe
+    ? noteFor(getInstrument(pattern.rowInstruments[swipe.row]), resolveNote(pattern, swipe.row, swipe.step).offset)
+    : '';
 
   return (
     <>
-      <div className="app">
-        <div className="device">
+      <div className="console">
           <header className="topBar">
-            <div className="brand" aria-label="Picardysound — pocket groovebox">
-              <span className="brandMark" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
-              <span className="brandText">
-                <span className="brandName">picardysound</span>
-              </span>
-            </div>
-
-            <div className="transportGroup" role="group" aria-label="Transport and sound">
+            <h1 className="wordmark">
+              <Lettering text="picardysound" label="Picardysound" />
+            </h1>
+            <div className="transport" role="group" aria-label="Transport">
               <button
                 type="button"
-                className="tbBtn editPill"
-                onClick={() => setPitchScope((current) => (current === 'row' ? 'tile' : 'row'))}
-                aria-label={`Edit scope: ${pitchScope === 'row' ? 'instrument row' : 'single tile'}. Switch to ${
-                  pitchScope === 'row' ? 'single tile' : 'instrument row'
-                }`}
-                title="Toggle pitch edit scope (Instrument ↔ Tile)"
-              >
-                <span className="editWord">EDIT</span>
-                <span className="editScope">{pitchScope === 'row' ? 'ROW' : 'TILE'}</span>
-              </button>
-
-              <button
-                type="button"
-                className={`tbBtn pulsePill ${pulseClass}`}
-                onPointerDownCapture={notePulseGestureStart}
-                onKeyDownCapture={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') notePulseGestureStart();
-                }}
-                onClick={handlePulseClick}
-                aria-label={pulseAria}
-                title={
-                  !audio.unlocked
-                    ? 'Tap to arm audio'
-                    : muted
-                      ? 'Unmute sound'
-                      : 'Mute sound (M)'
-                }
-              >
-                <span className="pulseBars" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span className="pulseText">{pulseLabel}</span>
-              </button>
-
-              <button
-                type="button"
-                className="tbBtn stopBtn"
-                onClick={stopSequencer}
-                aria-label="Stop and rewind"
-                title="Stop and rewind"
-              >
-                <Square size={12} fill="currentColor" stroke="none" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                className={`tbBtn playBtn ${isPlaying ? 'is-playing' : ''}`}
+                className={`key is-bone playKey ${isPlaying ? 'is-down' : ''}`}
                 onClick={() => {
                   void togglePlayback();
                 }}
@@ -909,45 +902,78 @@ export default function App() {
                 title="Play / pause (Space)"
               >
                 {isPlaying ? (
-                  <Pause size={18} fill="currentColor" stroke="none" aria-hidden="true" />
+                  <Pause size={20} fill="currentColor" stroke="none" aria-hidden="true" />
                 ) : (
-                  <Play size={19} fill="currentColor" stroke="none" aria-hidden="true" className="playGlyph" />
+                  <Play size={20} fill="currentColor" stroke="none" aria-hidden="true" />
                 )}
+              </button>
+              <button type="button" className="key" onClick={stopSequencer} aria-label="Stop and rewind" title="Stop and rewind">
+                <Square size={14} fill="currentColor" stroke="none" aria-hidden="true" />
+              </button>
+              <button type="button" className="key hasText" onClick={handleShuffle} title="Make a new groove with your current voices">
+                <Dices size={17} aria-hidden="true" />
+                Shuffle
               </button>
             </div>
 
-            <div className="toolGroup" role="group" aria-label="Tools and help">
+            <LoopScreen
+              pattern={pattern}
+              live={cue.live}
+              playhead={playhead}
+              currentBar={currentBar}
+              muted={muted}
+              onSelectBar={handleSelectBar}
+            />
+
+            <div className="barsPick" role="group" aria-label="Loop length in bars">
+              <span aria-hidden="true">Bars</span>
+              <div className="segment">
+                {BAR_CHOICES.map((count) => (
+                  <button
+                    type="button"
+                    key={count}
+                    aria-pressed={barsIn(pattern) === count}
+                    aria-label={count === 1 ? '1 bar' : `${count} bars`}
+                    onClick={() => handleLoopLength(count)}
+                  >
+                    {count}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="tools" role="group" aria-label="Tools and help">
               <button
                 type="button"
-                className="tbBtn iconBtn menuBtn"
-                onClick={() => setToolsOpen(true)}
-                aria-label="Open toolbox"
-                aria-haspopup="dialog"
-                aria-expanded={toolsOpen}
-                title="Toolbox — shuffle, undo, share, clear"
-              >
-                <Menu size={20} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="tbBtn guideBtn"
-                onClick={() => setInfoOpen(true)}
-                aria-label="Open field guide"
-                title="Field guide (?)"
-              >
-                <CircleHelp size={16} aria-hidden="true" />
-                <span>GUIDE</span>
-              </button>
-              <button
-                type="button"
-                className={`tbBtn iconBtn cueToggle ${cueOn ? 'is-on' : ''}`}
+                className={`key hasText cueKey ${cueOn ? 'is-down' : ''}`}
                 onClick={() => setCueOpen(true)}
                 aria-label={cueOn ? 'Headphone cue is on. Open cue settings' : 'Set up headphone cue'}
                 aria-haspopup="dialog"
                 aria-expanded={cueOpen}
                 title="Headphone cue"
               >
-                <Headphones size={19} aria-hidden="true" />
+                <Headphones size={18} aria-hidden="true" />
+                Cue
+              </button>
+              <button
+                type="button"
+                className="key"
+                onClick={() => setInfoOpen(true)}
+                aria-label="Open field guide"
+                title="Field guide (?)"
+              >
+                <CircleHelp size={18} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="key"
+                onClick={() => setToolsOpen(true)}
+                aria-label="Open toolbox"
+                aria-haspopup="dialog"
+                aria-expanded={toolsOpen}
+                title="Undo, share, clear, full screen"
+              >
+                <Menu size={19} aria-hidden="true" />
               </button>
             </div>
           </header>
@@ -964,44 +990,6 @@ export default function App() {
           )}
 
           <main className="stage">
-            <header className="stageHead">
-              <div className="stageTitle">
-                <h1>Tiles</h1>
-                <span className="stageSub">{pattern.tiles.length} voices · {loopSteps} steps</span>
-              </div>
-              <BarNav
-                bars={barsIn(pattern)}
-                current={currentBar}
-                playing={loopPlayhead < 0 ? -1 : Math.floor(loopPlayhead / STEPS)}
-                onSelect={handleSelectBar}
-                onLength={handleLoopLength}
-              />
-              <button
-                type="button"
-                className="statChip shuffleChip"
-                onClick={handleShuffle}
-                title="Make a new groove with your current voices"
-              >
-                <Dices size={14} aria-hidden="true" />
-                Shuffle
-              </button>
-              <div className="stageStats" aria-live="polite">
-                <span className="statChip">
-                  {activeCount} {activeCount === 1 ? 'note' : 'notes'}
-                </span>
-                {pitchEditCount > 0 && (
-                  <span className="statChip statEdit" title="Row tuning and per-tile overrides">
-                    {pitchEditCount} tuned
-                  </span>
-                )}
-                {mutedCount > 0 && (
-                  <span className="statChip statMute">
-                    {mutedCount} row{mutedCount === 1 ? '' : 's'} muted
-                  </span>
-                )}
-              </div>
-            </header>
-
             {isTransposed ? <TransposedBoard {...boardProps} /> : <Board {...boardProps} />}
           </main>
 
@@ -1010,10 +998,7 @@ export default function App() {
             inst={selectedInst}
             selection={selection}
             pitchScope={pitchScope}
-            rowOffset={rowOffset}
-            tileOffset={tileOffset}
             activeScopeOffset={activeScopeOffset}
-            effectiveOffset={effectiveOffset}
             heardOffset={resolveNote(pattern, selection.row, pitchScope === 'row' ? null : selection.step).offset}
             muted={muted}
             volume={volume}
@@ -1030,8 +1015,13 @@ export default function App() {
             onVolumeChange={handleVolumeChange}
             onMuteToggle={handleMuteToggle}
           />
-        </div>
       </div>
+
+      {swipe && (
+        <div className="swipeNote" style={{ left: swipe.x, top: swipe.y }} role="status" aria-label={swipeNote}>
+          <NoteReadout note={swipeNote} />
+        </div>
+      )}
 
       {pickerRow !== null && (
         <InstrumentPicker

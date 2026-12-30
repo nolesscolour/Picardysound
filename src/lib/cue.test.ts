@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { guessHeadphones, guessRoom, toOutputs } from '../audio/outputs';
 import { cellNote, cueCellNote, layersHaveSound, nextOffset, resolveNote, swingDelay } from './layers';
 import { createDefaultPattern, patternFromSteps, withBars } from './state';
+import { swipeNotches } from './swipe';
 import { runSteps, type StepClock } from './stepClock';
 
 describe('step clock', () => {
@@ -138,5 +139,14 @@ describe('bars and swing', () => {
     expect(swingDelay(1, 0.1, 50)).toBe(0);
     expect(swingDelay(2, 0.1, 75)).toBe(0);
     expect(swingDelay(1, 0.1, 75)).toBeCloseTo(0.05);
+  });
+});
+
+describe('swipe to tune', () => {
+  it('ignores small movement, then moves one note per notch in both directions', () => {
+    expect(swipeNotches(100, 95)).toBe(0);
+    expect(swipeNotches(100, 90)).toBe(1);
+    expect(swipeNotches(100, 100 - 7 - 17)).toBe(2);
+    expect(swipeNotches(100, 100 + 7 + 33)).toBe(-3);
   });
 });

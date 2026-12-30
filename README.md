@@ -15,6 +15,7 @@ npm test          # unit tests (Vitest)
 ## How to play
 
 - **Paint** — click, tap, or drag across the 16×10 tile board. Each row is one voice, each column is a 16th-note step grouped into four beats. Empty tiles are silent; lit tiles play.
+- **Swipe to tune** — drag a lit tile up or down to change its note, one note per notch. On layouts that scroll, hold the tile first. `Alt` + `↑`/`↓` does the same from the keyboard. With cue on, only you hear it until you drop.
 - **Swap voices** — press the rounded voice button at the start of any row (or the `ROW` header in transposed view) to open the voice picker. Pick another instrument and the picker stays open so you can audition a few; the row's tiles stay put and recolour to match the new voice. The library has 18 voices in three groups:
   - **House kit** — House Kick, Hand Clap, Closed Hat, Open Hat, Acid Bass, House Organ, Rave Stab
   - **Keys & synth** — Soft Kalimba, Soft Bells, Felt Piano, Muted Guitar, Soft Pad, Breath Pad, Ambient Drone, Lo-fi Bass
@@ -23,7 +24,7 @@ npm test          # unit tests (Vitest)
 - **Tune** — click a tile, its row's note pill, or a row header to select it, then use the dark control deck's **Tune** module. Choose **Instrument** to transpose an entire row or **Tile** to layer a per-tile override on top; the single knob, ± buttons and **Reset** act on the active scope only. Pitched voices move in semitones; noise and texture voices treat the offset as tone/filter steps. Coral row notes mark row tuning, coral tile corners mark per-tile overrides, and the header counts what is tuned. `Shift`/`Alt`-click a tile to select it without toggling.
 - **Bars & feel** — pick a loop length of 1, 2 or 4 bars above the tiles; growing the loop repeats what's there. Number tabs choose the bar you're editing, with a yellow ring on the one playing. **Swing** sits under the tempo.
 - **Key & chords** — choose a note and scale and every pitched row except the kick lands in key. Your tuning isn't rewritten, so turning the scale off restores it. **Stab chord** follows the scale, or can be minor, major, or a **Picardy ending**: the last stab of the loop resolves to a major chord on the home note.
-- **Control the sound** — the **Tempo** knob spans 50–128 BPM, **Level** sets master volume and master mute. On the top bar, the big play button starts and pauses the loop (stopping rewinds), the red square stops and rewinds, and the green pulse pill arms audio on first use and doubles as the master mute afterwards.
+- **Control the sound** — the **Tempo** knob spans 50–128 BPM, **Level** sets master volume and master mute. Play starts and pauses the loop; the square stops and rewinds.
 - **Shuffle** — the button above the tiles builds a fresh groove around your current row voices and picks a new tempo (clearing mutes and tuning, fully undoable).
 - **Headphone cue** — the headphones button lets you hear edits before the room does. Connect two outputs, or one output with a DJ splitter cable. The room keeps playing the live loop until you press **Drop**, which swaps your edits in on the next bar. **Solo** plays only the selected row in your headphones. Two outputs needs Safari 18.4+, desktop Chrome, Edge or Firefox; the splitter should work anywhere.
 - **Tools** — the hamburger opens the toolbox drawer: **Undo**/**Redo**, **Share loop**, **Clear tiles**, and a **Hover sounds** switch. Every edit is undoable.
@@ -51,15 +52,14 @@ Inside the open voice picker, `↑`/`↓`/`Home`/`End` move between voices and `
 
 ## Layout & responsiveness
 
-- **Top bar** — cream device strip with the brand, the olive **EDIT ROW/TILE** pill (toggles tuning scope), the arm/mute pulse pill, stop square and round play button, plus the hamburger, **GUIDE** pill and headphones button.
-- **Board** — 16-column × 10-row grid on desktop and larger screens. On portrait tablets and phones (up to 860px) and very narrow landscape screens (under 600px) it transposes to 10 voice columns × 16 step rows grouped by beat; the header row selects a voice and a compact row inspector below offers the voice picker, mute toggle and pitch readout. Landscape phones from 600px keep the 16-column board, compacted so the whole loop fits above the fold with the deck below.
-- **Control deck** — a near-black panel with minimal rotary knobs (real native range inputs layered under SVG arcs), tick marks, indicator dots and mono readouts. It sits under the board in a four-module row on desktop and collapses to a 2×2 grid on narrow screens.
-- **Voice picker** — a floating popover anchored to the row on desktop/landscape, and a bottom sheet on screens 620px and below. The field guide and toolbox drawer also adapt to small viewports.
-- **Touch** — taps toggle tiles on release; vertical swipes over the board scroll the page without painting, so you never place accidental notes while scrolling. The top bar stays sticky while the board scrolls.
+- **Header** — transport, Shuffle, the loop screen, loop length, Cue, guide and tools. The screen shows the whole loop; press a bar to edit it. With cue on it shows two lines: Room and You.
+- **Board** — 16 steps × 10 sounds. On portrait screens up to 860px it turns: sounds across, time down.
+- **Deck** — Tempo, Tune, Level and Harmony.
+- **Colour** — amber is drums, red is bass, violet is keys, teal is texture. Everything else is neutral.
 
 ## Design & tech
 
-- **Stack:** Vite, React 19, TypeScript (strict), plain CSS, `lucide-react`, Fontsource (Manrope Variable + DM Mono), `vite-plugin-pwa`.
+- **Stack:** Vite, React 19, TypeScript (strict), plain CSS, `lucide-react`, Fontsource (Archivo Variable), `vite-plugin-pwa`.
 - **Audio:** `src/audio/engine.ts` synthesises all 18 voices procedurally (oscillators, filtered noise, waveshaping, generated reverb impulse) behind a reverb bus → compressor limiter → master gain → analyser. Playback uses a look-ahead scheduler (worker ticker + `AudioContext` clock) and a rAF playhead; muted rows are skipped at trigger time. Previews are rate-limited and deduped; noise/texture voices repurpose pitch offsets as cutoff movement.
 - **State:** `src/lib/state.ts` defines the v3 pattern snapshot (`tiles`, `rowPitch`, `cellPitch`, `rowInstruments`, `rowMuted`, `bpm`, `swing`, `key`, `scale`, `chord`), app state (`volume`, `hoverSound`), validation/coercion for stored data and the compact binary base64url share codec (version 3; version 2 links still open). Stored data lives under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically. `usePatternHistory` provides gesture-aware undo/redo (80 entries, coalescing for knob ramps) and includes voices and mutes in its pattern key.
 - **PWA:** installable manifest, generated service worker precaching the app shell and assets for offline use, app icons and favicon.
@@ -71,7 +71,7 @@ Inside the open voice picker, `↑`/`↓`/`Home`/`End` move between voices and `
 src/
   App.tsx                 orchestration, picker/mute/shuffle/share, previews, shortcuts
   main.tsx                entry point + font imports
-  styles.css              cream/dark design system, board, deck, picker, drawer, responsive rules
+  styles.css              console design system, board, deck, picker, drawer, responsive rules
   audio/
     engine.ts             Web Audio graph + 18 procedural voices
     theory.ts             pitch, Hz, signed offset helpers
@@ -99,5 +99,5 @@ src/
 
 ## Notes
 
-- The app needs a user gesture before audio can start. The pulse pill shows **ARM** until the first click, tap or key press; pressing it, playing, hovering a tile or touching any control unlocks the AudioContext.
+- The app needs a user gesture before audio can start. The first click, tap or key press anywhere unlocks it.
 - Nothing leaves the browser: storage is local, and share links keep the pattern in the URL fragment (`#p=…`). A visit with a shared link loads that loop, shows a confirmation toast, strips the fragment, and saves the loop locally; a damaged link leaves your saved loop untouched and says so.

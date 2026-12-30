@@ -76,10 +76,10 @@ export function ToolsDrawer({
   }, [onClose]);
 
   const audioText = !audioUnlocked
-    ? 'Audio arms on your first click or key press.'
+    ? 'Sound starts on your first click or key press.'
     : muted
-      ? 'Master sound is muted — click LIVE to unmute.'
-      : 'Audio is live and ready to loop.';
+      ? 'The room is muted. Press M to unmute it.'
+      : 'Sound is on.';
 
   return (
     <div className="drawerLayer">
@@ -92,10 +92,9 @@ export function ToolsDrawer({
       <aside className="toolsDrawer" role="dialog" aria-modal="true" aria-labelledby="tools-title" ref={drawerRef}>
         <div className="drawerTop">
           <div>
-            <span className="drawerEyebrow">Toolbox</span>
-            <h2 id="tools-title">Make some noise.</h2>
+            <h2 id="tools-title">Tools</h2>
           </div>
-          <button type="button" className="drawerClose" onClick={onClose} aria-label="Close toolbox" ref={closeRef}>
+          <button type="button" className="key" onClick={onClose} aria-label="Close toolbox" ref={closeRef}>
             <X size={18} />
           </button>
         </div>

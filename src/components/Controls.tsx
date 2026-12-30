@@ -1,5 +1,7 @@
 import { Minus, Plus, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { CSSProperties } from 'react';
+import { BarSlider } from './BarSlider';
+import { Lettering, NoteReadout } from './Lettering';
 import { PITCH_RANGE, describeOffset, type Instrument } from '../data/instruments';
 import { CHORD_MODES, KEY_NAMES, SCALES, type ChordMode, type ScaleId } from '../audio/harmony';
 import { formatSigned } from '../audio/theory';
@@ -19,7 +21,6 @@ interface KnobProps {
   onGestureEnd?: () => void;
   valueText: string;
   bipolar?: boolean;
-  size?: 'lg' | 'md';
 }
 
 const KNOB_START = -135;
@@ -30,73 +31,41 @@ function polar(angleDeg: number, radius: number): { x: number; y: number } {
   return { x: 50 + Math.sin(rad) * radius, y: 50 - Math.cos(rad) * radius };
 }
 
-function arcPath(fromT: number, toT: number, radius: number): string {
-  const startT = Math.max(0, Math.min(1, Math.min(fromT, toT)));
-  const endT = Math.max(0, Math.min(1, Math.max(fromT, toT)));
-  if (Math.abs(endT - startT) < 0.002) return '';
-  const startAngle = KNOB_START + KNOB_SWEEP * startT;
-  const endAngle = KNOB_START + KNOB_SWEEP * endT;
-  const start = polar(startAngle, radius);
-  const end = polar(endAngle, radius);
-  const largeArc = endAngle - startAngle > 180 ? 1 : 0;
-  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
-}
-
 function Knob({
   label,
   value,
   min,
   max,
   step = 1,
-  accent = 'var(--yellow)',
+  accent = 'var(--bone)',
   onChange,
   onGestureStart,
   onGestureEnd,
   valueText,
   bipolar = false,
-  size = 'lg',
 }: KnobProps) {
   const clamped = Math.max(min, Math.min(max, value));
   const fraction = max === min ? 0 : (clamped - min) / (max - min);
   const angle = KNOB_START + KNOB_SWEEP * fraction;
   const activeFrom = bipolar ? 0.5 : 0;
-  const dialStyle = { '--knob-angle': `${angle.toFixed(2)}deg`, '--knob-accent': accent } as CSSProperties;
 
   return (
-    <div className={`knob knob-${size}`} style={{ '--knob-accent': accent } as CSSProperties}>
+    <div className="knob" style={{ '--knob-accent': accent } as CSSProperties}>
       <svg className="knobSvg" viewBox="0 0 100 100" aria-hidden="true">
-        {Array.from({ length: 13 }, (_, index) => {
-          const tickT = index / 12;
-          const tickAngle = KNOB_START + KNOB_SWEEP * tickT;
-          const major = index % 3 === 0;
-          const outer = polar(tickAngle, 47);
-          const inner = polar(tickAngle, major ? 41.5 : 43.6);
+        {Array.from({ length: 25 }, (_, index) => {
+          const t = index / 24;
+          const lit = bipolar ? (t - 0.5) * (fraction - 0.5) >= 0 && Math.abs(t - 0.5) <= Math.abs(fraction - 0.5) + 0.001 : t >= activeFrom && t <= fraction + 0.001;
+          const outer = polar(KNOB_START + KNOB_SWEEP * t, 49);
+          const inner = polar(KNOB_START + KNOB_SWEEP * t, index % 6 === 0 ? 41 : 44);
           return (
-            <line
-              key={index}
-              x1={inner.x}
-              y1={inner.y}
-              x2={outer.x}
-              y2={outer.y}
-              className={`knobTick ${major ? 'is-major' : ''}`}
-            />
+            <line key={index} x1={inner.x} y1={inner.y} x2={outer.x} y2={outer.y} className={`knobTick ${lit ? 'is-lit' : ''}`} />
           );
         })}
-        <path className="knobTrack" d={arcPath(0, 1, 37)} />
-        <path className="knobArc" d={arcPath(activeFrom, fraction, 37)} style={{ stroke: accent }} />
-        {bipolar && (
-          <line
-            x1={polar(KNOB_START + KNOB_SWEEP * 0.5, 34).x}
-            y1={polar(KNOB_START + KNOB_SWEEP * 0.5, 34).y}
-            x2={polar(KNOB_START + KNOB_SWEEP * 0.5, 33).x}
-            y2={polar(KNOB_START + KNOB_SWEEP * 0.5, 33).y}
-            className="knobZeroDot"
-          />
-        )}
       </svg>
-      <div className="knobDial" style={dialStyle} aria-hidden="true">
+      <div className="knobDial" style={{ transform: `rotate(${angle.toFixed(2)}deg)` }} aria-hidden="true">
         <span className="knobNeedle" />
       </div>
+      <span className="knobLight" aria-hidden="true" />
       <input
         type="range"
         className="knobInput"
@@ -123,10 +92,7 @@ export interface ControlDeckProps {
   inst: Instrument;
   selection: { row: number; step: number };
   pitchScope: PitchScope;
-  rowOffset: number;
-  tileOffset: number | null;
   activeScopeOffset: number;
-  effectiveOffset: number;
   /** Offset of the note you hear once the scale is applied. */
   heardOffset: number;
   muted: boolean;
@@ -155,10 +121,7 @@ export function ControlDeck(props: ControlDeckProps) {
     inst,
     selection,
     pitchScope,
-    rowOffset,
-    tileOffset,
     activeScopeOffset,
-    effectiveOffset,
     heardOffset,
     muted,
     volume,
@@ -177,36 +140,21 @@ export function ControlDeck(props: ControlDeckProps) {
   } = props;
 
   const tuned = describeOffset(inst, heardOffset);
-  const tileIsOff = !pattern.tiles[selection.row][selection.step];
   const unit = inst.pitched ? 'semitone' : 'tone step';
-  const unitShort = inst.pitched ? 'st' : 'tone';
   const resetLabel = pitchScope === 'row' ? 'Reset instrument tuning' : 'Reset tile tuning';
   const sliderText =
     activeScopeOffset === 0
       ? 'no change'
       : `${formatSigned(activeScopeOffset)} ${unit}${Math.abs(activeScopeOffset) === 1 ? '' : 's'}`;
-  const scopeLabel = pitchScope === 'row' ? `Row ${pad2(selection.row + 1)}` : `Step ${pad2((selection.step % 16) + 1)}`;
-  const hasPitchOffset = rowOffset !== 0 || tileOffset !== null;
+  const scopeLabel = pitchScope === 'row' ? 'Whole row' : `Step ${pad2((selection.step % 16) + 1)}`;
   const volumePercent = Math.round(volume * 100);
 
   return (
     <section className="controlDeck" aria-label="Sound controls">
-      <div className="deckHead">
-        <span className="deckTitle">
-          <span className="deckMark" aria-hidden="true" />
-          Control deck
-        </span>
-        <span className="deckHint">
-          <kbd>Space</kbd> play <span className="dotSep">·</span> <kbd>M</kbd> mute <span className="dotSep">·</span>{' '}
-          <kbd>⇧</kbd> click a tile to tune it
-        </span>
-      </div>
-
       <div className="modGrid">
         <section className="mod mod-tempo" aria-label="Tempo">
           <div className="modHead">
             <span className="modLabel">Tempo</span>
-            <span className="modMeta">4/4</span>
           </div>
           <div className="modBody">
             <Knob
@@ -215,7 +163,7 @@ export function ControlDeck(props: ControlDeckProps) {
               min={BPM_MIN}
               max={BPM_MAX}
               step={1}
-              accent="var(--yellow)"
+              accent="var(--bone)"
               onChange={onBpmChange}
               onGestureStart={onBpmGestureStart}
               onGestureEnd={onBpmGestureEnd}
@@ -223,20 +171,17 @@ export function ControlDeck(props: ControlDeckProps) {
             />
             <div className="readout">
               <div className="readoutLine">
-                <span className="readoutValue">{pattern.bpm}</span>
+                <Lettering className="readoutValue" text={String(pattern.bpm)} />
                 <span className="readoutUnit">BPM</span>
               </div>
-              <label className="swingField">
-                Swing {pattern.swing === SWING_MIN ? 'off' : `${pattern.swing}%`}
-                <input
-                  type="range"
-                  min={SWING_MIN}
-                  max={SWING_MAX}
-                  step={1}
-                  value={pattern.swing}
-                  onChange={(event) => onFeelChange({ swing: Number(event.target.value) })}
-                />
-              </label>
+              <BarSlider
+                label="Swing"
+                valueText={pattern.swing === SWING_MIN ? 'Off' : `${pattern.swing}%`}
+                value={pattern.swing}
+                min={SWING_MIN}
+                max={SWING_MAX}
+                onChange={(swing) => onFeelChange({ swing })}
+              />
             </div>
           </div>
         </section>
@@ -252,7 +197,7 @@ export function ControlDeck(props: ControlDeckProps) {
                 onClick={() => onScopeChange('row')}
                 title="Tune the whole instrument row"
               >
-                Instrument
+                Row
               </button>
               <button
                 type="button"
@@ -273,7 +218,7 @@ export function ControlDeck(props: ControlDeckProps) {
               max={PITCH_RANGE}
               step={1}
               bipolar
-              accent="var(--coral)"
+              accent={inst.color}
               onChange={onPitchChange}
               onGestureStart={onPitchGestureStart}
               onGestureEnd={onPitchGestureEnd}
@@ -281,30 +226,17 @@ export function ControlDeck(props: ControlDeckProps) {
             />
             <div className="readout tuneReadout" aria-live="polite">
               <div className="tuneContext">
-                <span>{scopeLabel}</span>
-                <span className="dotSep">·</span>
+                <span className="tuneName">{inst.name}</span>
                 <span>
-                  {inst.short} {inst.name}
+                  {scopeLabel}
+                  {activeScopeOffset !== 0 && `, ${formatSigned(activeScopeOffset)}`}
                 </span>
-                {tileIsOff && <span className="offTag">off</span>}
               </div>
               <div className="readoutLine">
-                <span className="readoutValue tuneBig">{tuned.big}</span>
+                <NoteReadout className="tuneBig" note={tuned.big} />
                 <span className="readoutUnit">{tuned.caption}</span>
               </div>
-              <div className="tuneBits">
-                <span className={rowOffset !== 0 ? 'is-lit' : ''}>
-                  INST {formatSigned(rowOffset)} {unitShort}
-                </span>
-                <span className={tileOffset !== null ? 'is-lit' : ''}>
-                  TILE {tileOffset === null ? `0 ${unitShort}` : `${formatSigned(tileOffset)} ${unitShort}`}
-                </span>
-                {hasPitchOffset && (
-                  <span className="tuneTotal">
-                    {formatSigned(effectiveOffset)} {unitShort}
-                  </span>
-                )}
-              </div>
+              <span className="tuneHint">Drag a lit tile up or down to tune it</span>
             </div>
             <div className="tuneActions">
               <button
@@ -345,7 +277,6 @@ export function ControlDeck(props: ControlDeckProps) {
         <section className="mod mod-level" aria-label="Master volume">
           <div className="modHead">
             <span className="modLabel">Level</span>
-            <span className="modMeta">{muted ? 'Muted' : 'Master out'}</span>
           </div>
           <div className="modBody">
             <Knob
@@ -354,14 +285,14 @@ export function ControlDeck(props: ControlDeckProps) {
               min={0}
               max={100}
               step={1}
-              accent="var(--green)"
+              accent="var(--bone)"
               onChange={(value) => onVolumeChange(value / 100)}
               valueText={`${volumePercent} percent`}
             />
             <div className="readout">
               <div className="readoutLine">
-                <span className="readoutValue">{volumePercent}</span>
-                <span className="readoutUnit">% VOL</span>
+                <Lettering className="readoutValue" text={String(volumePercent)} />
+                <span className="readoutUnit">%</span>
               </div>
               <button
                 type="button"
@@ -380,12 +311,11 @@ export function ControlDeck(props: ControlDeckProps) {
 
         <section className="mod mod-key" aria-label="Key and chords">
           <div className="modHead">
-            <span className="modLabel">Key</span>
-            <span className="modMeta">{pattern.scale === 'free' ? 'Any note' : 'Notes stay in key'}</span>
+            <span className="modLabel">Harmony</span>
           </div>
           <div className="keyFields">
-            <label>
-              Note
+            <label className="field">
+              <span>Key</span>
               <select
                 value={pattern.key}
                 disabled={pattern.scale === 'free'}
@@ -398,8 +328,8 @@ export function ControlDeck(props: ControlDeckProps) {
                 ))}
               </select>
             </label>
-            <label>
-              Scale
+            <label className="field">
+              <span>Scale</span>
               <select value={pattern.scale} onChange={(event) => onFeelChange({ scale: event.target.value as ScaleId })}>
                 {SCALES.map((scale) => (
                   <option key={scale.id} value={scale.id}>
@@ -408,8 +338,8 @@ export function ControlDeck(props: ControlDeckProps) {
                 ))}
               </select>
             </label>
-            <label className="is-wide">
-              Stab chord
+            <label className="field">
+              <span>Stab chord</span>
               <select value={pattern.chord} onChange={(event) => onFeelChange({ chord: event.target.value as ChordMode })}>
                 {CHORD_MODES.map((mode) => (
                   <option key={mode.id} value={mode.id}>

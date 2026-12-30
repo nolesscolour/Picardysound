@@ -1,6 +1,6 @@
 # Picardysound — working notes for Claude
 
-Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, with 18 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a cream toy-device UI with a dark rotary control deck, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
+Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, with 18 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a dark console UI, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
 
 ## Commands
 
@@ -51,19 +51,20 @@ No linter is configured. `npm run build` is the type-check gate.
 - Room and headphones may never share a device. If headphones vanish, the cue goes silent; it must never fall through to the room.
 - `audio/outputs.ts` handles permission: `selectAudioOutput` in Firefox, a brief mic grant elsewhere (released immediately).
 - `lib/layers.ts` decides what each bus plays; `lib/stepClock.ts` advances time and flags steps missed during a stall so they are skipped, not burst. Both are pure and tested in `lib/cue.test.ts`.
-- `CuePanel`/`CueStrip` styling is a placeholder until the UI redesign.
 
 ## Audio arming rules
 
-- Browsers require a gesture. `engine.unlock()` is called on first pointer/key gesture globally, but any gesture targeting `.pulsePill` is excluded in the capture listener because the pulse pill handles unlocking in its own `onClick` (guarded by `pulseArmGuardRef` set on pointerdown/keydown capture). This prevents ARM double-firing as a mute.
-- Pulse pill states: `ARM` (locked, yellow) → `LIVE` (green, click to mute master) → `MUTED` (red, click to unmute). Note: check exact classes `.pulsePill.is-locked/.is-live/.is-muted`.
+- Browsers require a gesture. `engine.unlock()` runs on the first pointer or key gesture anywhere.
 - If every sounding tile disappears or every unmuted row is muted while playing, playback pauses cleanly with a toast (`Loop paused — no unmuted notes left.`).
 - Adding a voice: add id to `InstrumentKind`, entry to `INSTRUMENTS`, `stepsFor` case in `shuffle.ts`, engine voice in `audio/engine.ts`, and ensure `describeOffset`/`velocityFor` handle it. Update `theory.test.ts` counts.
 
 ## UI & responsive rules
 
-- Palette/tokens at top of `src/styles.css`: warm cream shell, ink `#24211b`, olive/yellow/red/green/coral chunky buttons with ink borders and hard offset shadows; tiles coloured per voice via `--row-color`. Dark `.controlDeck` with blue focus rings.
-- Top bar: brand mark + lowercase wordmark `picardysound`; `EDIT ROW/TILE` scope pill; pulse pill; red stop; round black play; hamburger; GUIDE pill; headphones button (`.cueToggle`, opens `CuePanel`; hidden on narrow landscape, where the drawer has the same entry). Shuffle sits in `.stageHead`. `.brandName` is reduced at ≤620px (22px), ≤380px (19px, mark 30px) and short landscape (18px) because the wordmark is long — re-verify 320/390px widths if changing.
+- Look: a near-black console with square edges and light from above. Tokens sit at the top of `src/styles.css`. Neutral bone marks active controls. **Colour only ever means sound family** (`FAMILY_COLORS` in `data/instruments.ts`): never use those four for interface states.
+- Font is Archivo Variable (width axis). `Lettering.tsx` draws the readouts and wordmark as strokes; add a glyph there before showing a new character.
+- `LoopScreen` replaces bar tabs and shows Room/You lines while cue is on. `BarSlider` is the standard slider.
+- Tile gestures (`handleTilePointerDown` in `App.tsx`, maths in `lib/swipe.ts`): tap toggles; vertical drag on a lit tile tunes it; horizontal drag on a lit tile erases; dragging from an empty tile paints. Where the page scrolls (`touch-action` is not `none`), touch needs a 220 ms hold before tuning, and quick swipes scroll.
+- Steps taken inside one gesture must read state from the `applyPattern` updater, not `patternRef`, which only updates on render.
 - Board transposes via `useMediaQuery('(max-width: 860px) and (orientation: portrait), (max-width: 599px) and (orientation: landscape)')`. Transposed view has a row inspector with voice picker, mute, note readout; live pitch tuning happens in the deck's Tune module after selecting a header/row.
 - Picker becomes a bottom sheet at ≤620px; deck collapses to 2×2 grid on narrow screens; `@media (max-width: 380px)` compacts deck/top bar; `@media (max-height: 540px) and (orientation: landscape)` compacts the standard board so it fits above the fold at 844×390 and 667×375 (deck scrolls below); ≤599px landscape hides brand text and GUIDE pill.
 - Touch: pointer handling in `App.tsx` + `Board.tsx` distinguishes taps from swipes (vertical swipes scroll, never paint); top bar is sticky ≤620px. Keep this working if touching tile handlers.
@@ -73,9 +74,9 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## Persistence, PWA, metadata
 
-- `index.html`: title `Picardysound — Pocket groovebox`, cream theme-color `#f7efdf`, meta/OG descriptions, favicon `/favicon.svg`, apple-touch-icon `/icon-192.png`.
-- `vite.config.ts`: `VitePWA` manifest name `Picardysound — Pocket Groovebox`, short_name `Picardysound`, theme `#f7efdf`, background `#eedfc7`, icons 192 + 512 (any + maskable). Workbox precaches js/css/html/svg/png/woff2; offline app shell verified.
-- `public/favicon.svg` is the cream tile-grid mark; `public/icon-192.png` / `icon-512.png` are grid marks.
+- `index.html`: title `Picardysound — Pocket groovebox`, theme-color `#08090a`, meta/OG descriptions, favicon `/favicon.svg`, apple-touch-icon `/icon-192.png`.
+- `vite.config.ts`: `VitePWA` manifest name `Picardysound — Pocket Groovebox`, short_name `Picardysound`, theme and background `#08090a`, icons 192 + 512 (any + maskable). Workbox precaches js/css/html/svg/png/woff2; offline app shell verified.
+- `public/favicon.svg` and the PNG icons show four rising blocks in the family colours.
 - `package.json` name `picardysound`.
 
 ## Gotchas

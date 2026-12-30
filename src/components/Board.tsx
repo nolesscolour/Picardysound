@@ -26,6 +26,8 @@ interface BoardProps {
   onNavigate: (row: number, step: number) => void;
   onOpenPicker: (row: number, anchor: HTMLElement) => void;
   onToggleMute: (row: number) => void;
+  /** Alt + up/down on a focused tile: the keyboard version of swiping it. */
+  onTuneTile: (row: number, step: number, direction: 1 | -1) => void;
 }
 
 const BEATS = [0, 1, 2, 3];
@@ -82,8 +84,14 @@ export function Board({
   onNavigate,
   onOpenPicker,
   onToggleMute,
+  onTuneTile,
 }: BoardProps) {
   const handleTileKey = (event: ReactKeyboardEvent<HTMLButtonElement>, row: number, step: number) => {
+    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      onTuneTile(row, step, event.key === 'ArrowUp' ? 1 : -1);
+      return;
+    }
     let nextRow = row;
     let nextStep = step;
     switch (event.key) {
@@ -118,7 +126,7 @@ export function Board({
   return (
     <div className="board" role="group" aria-label="Tile sequencer — instruments are rows, steps are columns">
       <div className="stepHeader" aria-hidden="true">
-        <span className="cornerLabel">Voice · tap to swap</span>
+        <span className="cornerLabel">Voice</span>
         <div className="rowCells">
           {BEATS.map((beat) => (
             <div className="beatGroup" key={beat}>
@@ -161,12 +169,8 @@ export function Board({
                 aria-label={`Row ${row + 1} voice: ${inst.name}${isMuted ? ', muted' : ''}. Change instrument`}
                 title={`Change row ${row + 1} voice`}
               >
-                <span className="rowIndex">{pad2(row + 1)}</span>
                 <span className="rowPickBody">
                   <span className="rowName">{inst.name}</span>
-                  <span className="rowTag">
-                    {inst.short} · {inst.role}
-                  </span>
                 </span>
                 <ChevronDown size={14} className="rowPickChevron" aria-hidden="true" />
               </button>
@@ -181,7 +185,6 @@ export function Board({
                 title={`Tune ${inst.name}${rowOffset !== 0 ? ` (${formatSigned(rowOffset)})` : ''}`}
               >
                 {tunedNote}
-                {rowOffset !== 0 && <i className="pillEdit">{formatSigned(rowOffset)}</i>}
               </button>
               <button
                 type="button"
@@ -218,13 +221,13 @@ export function Board({
                         onPointerDown={(event) => onTilePointerDown(event, row, step)}
                         onPointerEnter={() => onTilePointerEnter(row, step)}
                         onPointerLeave={() => onTilePointerLeave(row, step)}
+                        onContextMenu={(event) => event.preventDefault()}
                         onClick={(event) => onTileClick(event, row, step)}
                         onKeyDown={(event) => handleTileKey(event, row, step)}
                       >
-                        <span className="tileCore" aria-hidden="true" />
-                        {override !== null && (
-                          <span className="tileOffset" aria-hidden="true">
-                            {formatSigned(override)}
+                        {isOn && override !== null && (
+                          <span className="tileNote" aria-hidden="true">
+                            {heardNote(pattern, row, step).replace(' kHz', 'k').replace(' Hz', '')}
                           </span>
                         )}
                       </button>
@@ -255,8 +258,14 @@ export function TransposedBoard({
   onNavigate,
   onOpenPicker,
   onToggleMute,
+  onTuneTile,
 }: BoardProps) {
   const handleTileKey = (event: ReactKeyboardEvent<HTMLButtonElement>, row: number, step: number) => {
+    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      onTuneTile(row, step, event.key === 'ArrowUp' ? 1 : -1);
+      return;
+    }
     let nextRow = row;
     let nextStep = step;
     switch (event.key) {
@@ -297,7 +306,6 @@ export function TransposedBoard({
   return (
     <div className="board board-t" role="group" aria-label="Tile sequencer — instruments are columns, steps are rows">
       <div className="rowInspector" style={{ '--row-color': selectedInst.color } as CSSProperties}>
-        <span className="inspLabel">Row {pad2(selectedRow + 1)}</span>
         <button
           type="button"
           className="inspPick"
@@ -307,7 +315,6 @@ export function TransposedBoard({
           aria-expanded={pickerRow === selectedRow}
           aria-label={`Row ${selectedRow + 1} voice: ${selectedInst.name}${selectedMuted ? ', muted' : ''}. Change instrument`}
         >
-          <span className="inspCode">{selectedInst.short}</span>
           <span className="inspName">{selectedInst.name}</span>
           <ChevronDown size={15} className="rowPickChevron" aria-hidden="true" />
         </button>
@@ -393,13 +400,13 @@ export function TransposedBoard({
                           onPointerDown={(event) => onTilePointerDown(event, row, step)}
                           onPointerEnter={() => onTilePointerEnter(row, step)}
                           onPointerLeave={() => onTilePointerLeave(row, step)}
-                          onClick={(event) => onTileClick(event, row, step)}
+                          onContextMenu={(event) => event.preventDefault()}
+                        onClick={(event) => onTileClick(event, row, step)}
                           onKeyDown={(event) => handleTileKey(event, row, step)}
                         >
-                          <span className="tileCore" aria-hidden="true" />
-                          {override !== null && (
-                            <span className="tileOffset" aria-hidden="true">
-                              {formatSigned(override)}
+                          {isOn && override !== null && (
+                            <span className="tileNote" aria-hidden="true">
+                              {heardNote(pattern, row, step).replace(' kHz', 'k').replace(' Hz', '')}
                             </span>
                           )}
                         </button>

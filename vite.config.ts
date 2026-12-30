@@ -13,8 +13,8 @@ export default defineConfig({
         short_name: 'Picardysound',
         description:
           'Paint a loop on a 16-step tile grid. Swap voices per row, audition house kit and soft synths, tune notes, and share the beat.',
-        theme_color: '#f7efdf',
-        background_color: '#eedfc7',
+        theme_color: '#08090a',
+        background_color: '#08090a',
         display: 'standalone',
         orientation: 'any',
         icons: [

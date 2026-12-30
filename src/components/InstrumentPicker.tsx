@@ -144,21 +144,19 @@ export function InstrumentPicker({
       >
         <div className="instMenuHead">
           <div className="instMenuTitle">
-            <span className="instEyebrow">Row {String(row + 1).padStart(2, '0')} · voice</span>
             <span className="instMenuName">{current.name}</span>
           </div>
           <button
             type="button"
-            className={`menuMuteBtn ${muted ? 'is-muted' : ''}`}
+            className={`key hasText menuMute ${muted ? 'is-muted' : ''}`}
             aria-pressed={muted}
             aria-label={muted ? `Unmute ${current.name} on row ${row + 1}` : `Mute ${current.name} on row ${row + 1}`}
             title={muted ? 'Unmute this row' : 'Mute this row without erasing its tiles'}
             onClick={() => onToggleMute(row)}
           >
-            <span className="menuMuteKey">M</span>
             <span className="menuMuteText">{muted ? 'Muted' : 'Mute'}</span>
           </button>
-          <button type="button" className="menuDone" onClick={onClose}>
+          <button type="button" className="key hasText is-bone" onClick={onClose}>
             Done
           </button>
         </div>
@@ -186,7 +184,6 @@ export function InstrumentPicker({
                       onClick={() => onSelect(row, instrument.kind)}
                     >
                       <span className="instSwatch" style={{ '--swatch': instrument.color } as CSSProperties}>
-                        {instrument.short}
                       </span>
                       <span className="instText">
                         <span className="instOptionName">{instrument.name}</span>

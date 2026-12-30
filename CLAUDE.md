@@ -1,6 +1,6 @@
 # Picardysound — working notes for Claude
 
-Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, 16 lanes of held notes under it, 16 tunable pads, 18 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a dark console UI, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
+Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, up to 16 layers of held notes under it, 16 tunable pads, 18 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a dark console UI, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
 
 ## Commands
 
@@ -18,7 +18,7 @@ No linter is configured. `npm run build` is the type-check gate.
 
 - `src/App.tsx`: state and history wiring, page (`beat`/`layers`/`pads`) and panel state, previews, shortcuts, header, dock.
 - `src/components/Board.tsx`: tile board. One DOM for both directions; `.is-tall` turns the grid on its side in CSS. Rows are memoised.
-- `src/components/LanesView.tsx`: the Layers page (called lanes in code). Draw, stretch, move, tune and delete held notes. Rules live in `lib/lanes.ts`.
+- `src/components/LanesView.tsx`: the Layers page (called lanes in code). Starts empty; `+` adds a layer (up to 16) on the home note, `LaneMenu.tsx` holds its options and Delete. Rules live in `lib/lanes.ts`. Keep lines at least 38px tall: the owner plays this on an iPad.
 - `src/components/PadsView.tsx`, `hooks/usePads.ts`, `lib/pads.ts`: 16 pads, each `{kind, offset}`; Play/Tune, repeat, sets, spread, recording to the board. The bank is stored under `picardy-pads-v1`, not in the loop or share links.
 - `src/components/Panel.tsx`: `SoundPanel` and `FxPanel`. Tune follows whatever is selected on the page (`tuneTarget` in `App.tsx`).
 - `src/components/Slider.tsx`: the only level control. Pressing never changes a value, only dragging does. Don't bring back knobs or jump-to-press sliders; the owner found them easy to mis-hit.
@@ -39,12 +39,12 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## State & share invariants (`src/lib/state.ts`)
 
-- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[16] }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
+- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16) }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
 - Key, scale and chord apply at play time in `resolveNote` (`lib/layers.ts`, theory in `audio/harmony.ts`); stored offsets are never rewritten. Show and play notes through `resolveNote`, not raw offsets. The kick ignores the scale.
 - `AppState` adds `volume` (default `0.68`) and `hoverSound` (default `true`).
 - `STORAGE_KEY = 'picardy-state-v3'`, falling back to `LEGACY_STORAGE_KEY = 'grooveby-state-v2'` on read. Missing feel fields load as straight swing and scale `free`, so old loops sound unchanged; autosave writes the whole `AppState` via effect in `App.tsx`.
 - BPM bounds `BPM_MIN = 50`, `BPM_MAX = 128`; out-of-range values clamp.
-- Share codec version `4`; version 2 and 3 links still decode. Byte layout: `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, noteCount, (start, length, offset+12)×n)×laneCount]`. Untouched lanes are left out. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
+- Share codec version `4`; version 2 and 3 links still decode. Byte layout: `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, noteCount, (start, length, offset+12)×n)×laneCount]`. An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
 - Deliberately removed from v1: focus timer/session, presets, chime, `formatCountdown`, `useFocusTimer`, `presets.ts`, `MobileDeck`, left tool rail. `coerceAppState` ignores legacy `presetId`/`durationMin`. Do not reintroduce them; tests assert their absence.
 - Share links are origin-relative (`window.location.origin + pathname + search + #p=…`).
 
@@ -82,7 +82,7 @@ No linter is configured. `npm run build` is the type-check gate.
 - Look: one dark body lit from above, trays cut into it, soft dark keys. Tokens sit at the top of `src/styles.css`. Neutral bone marks active controls. **Colour only ever means sound family** (`FAMILY_COLORS` in `data/instruments.ts`), except `--warn` for recording and faults.
 - A lit ring means placed, a full light means sounding. Keep that for any new tile, pad or note.
 - Font is Archivo Variable. Drums show how far they are tuned (`0`, `+5`), never hertz.
-- The app always fits the window. Board on top, dock at the bottom, controls panel in the dock (`H` hides it). At 860px wide or 560px tall and under, the panel slides over the tiles instead of squeezing them.
+- The app always fits the window. Board on top, dock at the bottom, controls panel in the dock (`H`, a tap or a swipe down on its Hide controls bar closes it; closed by default on touch screens). At 860px wide or 560px tall and under, the panel slides over the tiles instead of squeezing them.
 - Tile gestures (`hooks/useTileGestures.ts`, maths in `lib/swipe.ts`): tap toggles; vertical drag on a lit tile tunes it; horizontal drag on a lit tile erases; dragging from an empty tile paints. Where the page scrolls (`touch-action` is not `none`), touch needs a 220 ms hold before tuning, and quick swipes scroll.
 - Steps taken inside one gesture must read state from the `applyPattern` updater, not `patternRef`, which only updates on render.
 - The board turns on its side via `useMediaQuery('(max-width: 860px) and (orientation: portrait), (max-width: 599px) and (orientation: landscape)')`.

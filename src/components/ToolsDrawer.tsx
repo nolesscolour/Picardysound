@@ -164,8 +164,8 @@ export function ToolsDrawer({
             <Eraser size={17} />
           </span>
           <span className="toolText">
-            <strong>Clear {clearing}</strong>
-            <small>Keeps your sounds. Undo brings it back</small>
+            <strong>{clearing === 'layers' ? 'Delete all layers' : 'Clear tiles'}</strong>
+            <small>{clearing === 'layers' ? 'Undo brings them back' : 'Keeps your sounds. Undo brings them back'}</small>
           </span>
         </button>
 

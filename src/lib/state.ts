@@ -10,7 +10,7 @@ import {
   isInstrumentKind,
   type InstrumentKind,
 } from '../data/instruments';
-import { LANES, addNote, coerceLanes, createLanes, isDefaultLane, resizeLane, tuneNote, type Lane } from './lanes';
+import { LANES, addNote, coerceLanes, resizeLane, tuneNote, type Lane } from './lanes';
 
 export const STORAGE_KEY = 'picardy-state-v3';
 /** Loops saved before the rename. Read once, never written. */
@@ -51,7 +51,7 @@ export interface PatternSnapshot {
   key: number;
   scale: ScaleId;
   chord: ChordMode;
-  /** Held notes that play under the tiles. */
+  /** Held notes that play under the tiles. Up to sixteen layers, none until you add one. */
   lanes: Lane[];
 }
 
@@ -120,7 +120,7 @@ export function patternFromSteps(stepsByRow: number[][], bpm: number, options: P
     Array.from({ length }, (_, step) => options.cellPitch?.[row]?.[step] ?? null),
   );
   const { swing, key, scale, chord } = options.feel ?? LEGACY_FEEL;
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? createLanes() };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [] };
 }
 
 export function createDefaultPattern(): PatternSnapshot {
@@ -334,10 +334,8 @@ export function encodeShare(snapshot: PatternSnapshot): string {
   bytes.push(overrides.length & 0xff, overrides.length >> 8);
   overrides.forEach(([row, step, encoded]) => bytes.push(row, step, encoded));
 
-  // Untouched layers are left out, so links stay short until you use them.
-  const lanes = snapshot.lanes.map((lane, index) => ({ lane, index })).filter(({ lane, index }) => !isDefaultLane(lane, index));
-  bytes.push(lanes.length);
-  lanes.forEach(({ lane, index }) => {
+  bytes.push(snapshot.lanes.length);
+  snapshot.lanes.forEach((lane, index) => {
     bytes.push(index, instrumentIndex(lane.kind), lane.pitch + 12, lane.muted ? 1 : 0, lane.notes.length);
     lane.notes.forEach((note) => bytes.push(note.start, note.length, note.offset + 12));
   });
@@ -403,7 +401,7 @@ export function decodeShare(token: string): PatternSnapshot | null {
     cellPitch[row][step] = offset === 0 ? null : offset;
   }
 
-  const lanes = createLanes();
+  const lanes: Lane[] = [];
   if (version === SHARE_VERSION) {
     const count = next();
     if (count < 0 || count > LANES) return null;
@@ -424,7 +422,7 @@ export function decodeShare(token: string): PatternSnapshot | null {
         if (added === lane) return null;
         lane = tuneNote(added, start, offset);
       }
-      lanes[index] = lane;
+      lanes.push(lane);
     }
   }
   if (cursor !== bytes.length) return null;

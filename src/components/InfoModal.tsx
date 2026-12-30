@@ -20,7 +20,7 @@ const MOVES = [
   },
   {
     title: 'Hold a sound under the beat',
-    body: 'Open Layers and drag along a line. The sound lasts as long as the bar you draw. Drag its end to stretch it, its middle to move it, or up and down to change the note. The tiles keep playing on top.',
+    body: 'Open Layers, press + and drag along the line. The sound lasts as long as the bar you draw. Drag its end to stretch it, its middle to move it, or up and down to change the note. The tiles keep playing on top.',
   },
   {
     title: 'Play the pads',

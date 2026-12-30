@@ -50,6 +50,7 @@ export interface SoundingLane extends PlayedNote {
 /** What a layer is holding at a step, or null. */
 export function laneNote(pattern: PatternSnapshot, index: number, step: number, ignoreMute = false): SoundingLane | null {
   const lane = pattern.lanes[index];
+  if (!lane) return null;
   if (lane.muted && !ignoreMute) return null;
   const loop = stepsIn(pattern);
   const local = step % loop;
@@ -100,7 +101,7 @@ export function hasSound(pattern: PatternSnapshot): boolean {
 export function layersHaveSound(layers: PlaybackLayers): boolean {
   if (hasSound(layers.live)) return true;
   if (!layers.cue) return false;
-  if (typeof layers.soloLane === 'number') return layers.cue.lanes[layers.soloLane].notes.length > 0;
+  if (typeof layers.soloLane === 'number') return (layers.cue.lanes[layers.soloLane]?.notes.length ?? 0) > 0;
   if (layers.soloRow !== null) return layers.cue.tiles[layers.soloRow].some(Boolean);
   return hasSound(layers.cue);
 }

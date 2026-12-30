@@ -16,7 +16,7 @@ npm test          # unit tests (Vitest)
 
 **Beat.** Ten rows of sounds, sixteen steps to a bar. Tap or drag to place tiles. Drag a lit tile up or down to change its note, or sideways to erase. Press a sound's name to swap it, its note to tune the row, or `M` to mute it.
 
-**Layers.** Sixteen lines for sounds that last. Drag along a line to hold a sound for that long. Drag either end to stretch it, the middle to move it, or up and down to change its note. Double-press or `Delete` removes it. Layers loop with the tiles, and Shuffle here writes chords in your key.
+**Layers.** For sounds that last. Press + to add a layer and pick its sound, up to sixteen. Drag along its line to hold a sound for that long. Drag either end to stretch it, the middle to move it, or up and down to change its note. Double-press or `Delete` removes it. The ⋯ beside a layer changes its sound, duplicates, mutes or deletes it. Layers loop with the tiles, and Shuffle here writes chords in your key.
 
 **Pads.** Sixteen pads, each with its own sound and note. In Tune, drag a pad up or down. Repeat rolls a held pad in time with the beat. Spread puts one sound on all sixteen pads, climbing through your scale. Record writes your hits onto the tiles, and one undo removes the take.
 
@@ -47,7 +47,7 @@ Everything saves on your device. **Share loop** copies a link with the tiles, la
 
 ## Layout
 
-The app always fits the window. The controls panel hides, and the tiles take its space. On small screens it slides over the tiles instead. A lit ring means placed; a full light means sounding. Amber is drums, red is bass, violet is keys, teal is texture, and the rest of the console is neutral.
+The app always fits the window. Press Hide controls, or swipe that bar down, and the tiles take the space. Sound and Effects bring it back. On small screens it slides over the tiles instead. A lit ring means placed; a full light means sounding. Amber is drums, red is bass, violet is keys, teal is texture, and the rest of the console is neutral.
 
 ## Design & tech
 

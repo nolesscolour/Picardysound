@@ -17,7 +17,7 @@ import {
   type PatternSnapshot,
 } from './state';
 import { DEFAULT_BPM, DEFAULT_ROW_INSTRUMENTS, INSTRUMENTS, ROWS, STEPS } from '../data/instruments';
-import { createLanes } from './lanes';
+import type { Lane } from './lanes';
 import { SHUFFLE_TEMPOS } from '../data/shuffle';
 
 function toToken(bytes: number[]): string {
@@ -111,12 +111,14 @@ describe('share codec', () => {
     expect([decoded.bpm, decoded.swing, decoded.key, decoded.scale, decoded.chord]).toEqual([98, 60, 2, 'dorian', 'picardy']);
     expect(decoded.tiles[0]).toHaveLength(32);
     expect([decoded.rowPitch[0], decoded.cellPitch[2][2]]).toEqual([3, -4]);
-    expect(decoded.lanes).toEqual(createLanes());
+    expect(decoded.lanes).toEqual([]);
   });
 
   it('carries layers, and rejects overlapping or overlong notes', () => {
-    const lanes = createLanes();
-    lanes[3] = { kind: 'bells', pitch: -7, muted: true, notes: [{ start: 0, length: 6, offset: 2 }, { start: 6, length: 10, offset: -12 }] };
+    const lanes: Lane[] = [
+      { kind: 'bells', pitch: -7, muted: true, notes: [{ start: 0, length: 6, offset: 2 }, { start: 6, length: 10, offset: -12 }] },
+      { kind: 'pad', pitch: 0, muted: false, notes: [] },
+    ];
     const base = patternFromSteps([[0]], 100, { lanes });
     expect(decodeShare(encodeShare(base))).toEqual(base);
     const withNotes = (notes: number[][]) =>

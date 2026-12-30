@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { LanePlayer } from '../audio/lanePlayer';
 import type { AudioEngine } from '../audio/engine';
-import { addNote, coerceLanes, createLanes, lengthLabel, moveNote, resizeLane, shuffleLanes, stretchEnd, stretchStart, type Lane } from './lanes';
+import { addNote, coerceLanes, homePitch, lengthLabel, moveNote, newLane, resizeLane, shuffleLanes, stretchEnd, stretchStart, suggestKind, type Lane } from './lanes';
+import { getInstrument } from '../data/instruments';
 import { cueLaneNote, laneNote, layersHaveSound, resolveKind } from './layers';
 import { PADS, recordPad, rowForPad, spreadPads } from './pads';
 import { createDefaultPattern, patternFromSteps, withBars } from './state';
 
-const empty = (): Lane => createLanes()[0];
+const empty = (): Lane => ({ kind: 'pad', pitch: -3, muted: false, notes: [] });
 const spans = (lane: Lane) => lane.notes.map((note) => [note.start, note.length]);
 
 describe('held notes', () => {
@@ -25,7 +26,7 @@ describe('held notes', () => {
   });
 
   it('repeat when the loop grows and trim when it shrinks', () => {
-    const pattern = patternFromSteps([], 100, { lanes: [addNote(empty(), 12, 4, 16), ...createLanes().slice(1)] });
+    const pattern = patternFromSteps([], 100, { lanes: [addNote(empty(), 12, 4, 16)] });
     const grown = withBars(pattern, 2);
     expect(spans(grown.lanes[0])).toEqual([[12, 4], [28, 4]]);
     expect(spans(withBars(grown, 1).lanes[0])).toEqual([[12, 4]]);
@@ -33,11 +34,26 @@ describe('held notes', () => {
   });
 
   it('repair damaged saves', () => {
-    const lanes = coerceLanes([{ kind: 'nope', pitch: 99, notes: [{ start: 0, length: 90 }, { start: 3, length: 2 }, null, { start: 'x' }] }], 16);
-    expect(lanes).toHaveLength(16);
+    const lanes = coerceLanes([{ kind: 'nope' }, { kind: 'pad', pitch: 99, notes: [{ start: 0, length: 90 }, { start: 3, length: 2 }, null, { start: 'x' }] }], 16);
+    expect(lanes).toHaveLength(1);
     expect(lanes[0].pitch).toBe(12);
     expect(spans(lanes[0])).toEqual([[0, 16]]);
-    expect(coerceLanes(undefined, 16)).toEqual(createLanes());
+    expect(coerceLanes(undefined, 16)).toEqual([]);
+  });
+
+  it('drop the unused ones from loops saved when all sixteen were always there', () => {
+    const kinds = ['pad', 'pad', 'pad', 'breath', 'organ', 'organ', 'organ', 'drone', 'bass', 'acid', 'piano', 'piano', 'kalimba', 'bells', 'guitar', 'rain'];
+    const pitches = [-3, 0, 4, 2, -3, 0, 4, 2, -3, 0, -5, 2, 0, 5, 5, 0];
+    const saved = kinds.map((kind, i) => ({ kind, pitch: pitches[i], muted: false, notes: i === 8 ? [{ start: 0, length: 4, offset: 0 }] : [] }));
+    expect(coerceLanes(saved, 16).map((lane) => lane.kind)).toEqual(['bass']);
+  });
+
+  it('start on the home note, with a sound that is not in use yet', () => {
+    for (const kind of ['pad', 'bass', 'piano', 'bells'] as const) {
+      for (let key = 0; key < 12; key++) expect((getInstrument(kind).baseMidi! + homePitch(kind, key)) % 12).toBe(key);
+    }
+    expect(homePitch('rain', 4)).toBe(0);
+    expect(suggestKind([newLane('pad', 9), newLane('bass', 9)])).toBe('organ');
   });
 
   it('read in beats and bars', () => {
@@ -47,16 +63,18 @@ describe('held notes', () => {
   it('shuffle into chords that are already in key', () => {
     const base = { ...createDefaultPattern(), key: 2, scale: 'major' as const };
     for (let i = 0; i < 20; i++) {
-      const lanes = shuffleLanes(base.lanes, 4, base);
+      const lanes = shuffleLanes([], 4, base);
+      expect(lanes).toHaveLength(4);
       const heard = lanes.flatMap((lane) => lane.notes.map((note) => resolveKind(base, lane.kind, lane.pitch + note.offset).offset));
       expect(heard.length).toBeGreaterThanOrEqual(16);
+      expect(shuffleLanes([newLane('bells', 2)], 1, base).map((lane) => [lane.kind, lane.notes.length])).toEqual([['bells', 2]]);
       expect(lanes.every((lane) => lane.notes.every((note) => note.start + note.length <= 64))).toBe(true);
     }
   });
 });
 
 describe('playing layers', () => {
-  const withLane = (lane: Lane) => patternFromSteps([], 100, { lanes: [lane, ...createLanes().slice(1)] });
+  const withLane = (lane: Lane) => patternFromSteps([], 100, { lanes: [lane] });
 
   /** Records what the player starts and stops. */
   const listen = () => {

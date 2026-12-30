@@ -1,7 +1,6 @@
 import { memo, useSyncExternalStore, type CSSProperties } from 'react';
 import { ROWS, getInstrument } from '../data/instruments';
 import { barsIn, stepsIn, type PatternSnapshot } from '../lib/state';
-import { LANES } from '../lib/lanes';
 import type { HeadStore } from '../lib/heads';
 
 const LoopMap = memo(function LoopMap({ pattern }: { pattern: PatternSnapshot }) {
@@ -13,11 +12,11 @@ const LoopMap = memo(function LoopMap({ pattern }: { pattern: PatternSnapshot })
           <rect
             key={`${index}-${note.start}`}
             x={note.start + 0.1}
-            y={(index / LANES) * ROWS}
+            y={(index / pattern.lanes.length) * ROWS + 0.1}
             width={note.length - 0.2}
-            height={(ROWS / LANES) * 0.8}
+            height={ROWS / pattern.lanes.length - 0.2}
             fill={getInstrument(lane.kind).color}
-            opacity={lane.muted ? 0.12 : 0.38}
+            opacity={lane.muted ? 0.08 : 0.26}
           />
         )),
       )}

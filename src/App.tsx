@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, Square, Undo2 } from 'lucide-react';
+import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, Square, Undo2 } from 'lucide-react';
 import { Board, type BoardActions, type Cell } from './components/Board';
 import { CuePanel } from './components/CuePanel';
 import { CueStrip } from './components/CueStrip';
@@ -8,7 +8,7 @@ import { InstrumentPicker } from './components/InstrumentPicker';
 import { LanesView, nextNoteOffset, type LaneSelection } from './components/LanesView';
 import { LoopScreen } from './components/LoopScreen';
 import { PadsView } from './components/PadsView';
-import { FX_KEYS, FxPanel, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
+import { FX_KEYS, FxPanel, PanelHandle, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
 import { ToolsDrawer } from './components/ToolsDrawer';
 import { getAudioEngine, type AudioStatus, type Bus, type HeldVoice, type OutputLoss } from './audio/engine';
 import { BEAT_FX, HOLD_FX } from './audio/roomFx';
@@ -23,7 +23,7 @@ import { usePatternHistory } from './hooks/usePatternHistory';
 import { usePerform } from './hooks/usePerform';
 import { useSequencer } from './hooks/useSequencer';
 import { useTileGestures } from './hooks/useTileGestures';
-import { shuffleLanes, tuneNote, type Lane } from './lib/lanes';
+import { LANES, homePitch, newLane, shuffleLanes, suggestKind, tuneNote, type Lane } from './lib/lanes';
 import { layersHaveSound, nextOffset, resolveKind, resolveNote, type PlayedNote } from './lib/layers';
 import { PAD_KEYS, nextPadOffset, recordPad, rowForPad, type Pad } from './lib/pads';
 import { ROLL_SIZES } from './lib/roll';
@@ -55,17 +55,18 @@ const PAGES: { id: Page; label: string }[] = [
   { id: 'pads', label: 'Pads' },
 ];
 
-const PANEL_KEY = 'picardy-panel-v1';
+const PANEL_KEY = 'picardy-panel-v2';
 
-/** Open on a desk unless you closed it last time. Always closed on a phone, where it covers the tiles. */
+/** Open on a roomy desk until you say otherwise. Closed on tablets, and always on phones, so the tiles get the space. */
 function readPanel(isSmall: boolean): PanelTab | null {
   if (isSmall) return null;
   try {
-    if (window.localStorage.getItem(PANEL_KEY) === 'closed') return null;
+    const saved = window.localStorage.getItem(PANEL_KEY);
+    if (saved) return saved === 'open' ? 'sound' : null;
   } catch {
     // Private mode: use the default.
   }
-  return 'sound';
+  return window.matchMedia('(pointer: fine) and (min-height: 760px)').matches ? 'sound' : null;
 }
 
 interface BootState {
@@ -186,7 +187,7 @@ export default function App() {
   const cue = useCue({
     draftRef: patternRef,
     draft: pattern,
-    soloTarget: page === 'layers' ? { lane: laneSelection.lane } : { row: selection.row },
+    soloTarget: page === 'layers' && pattern.lanes.length > 0 ? { lane: laneSelection.lane } : { row: selection.row },
     onDropped: useCallback(() => notify('Dropped. The room hears your edits.'), [notify]),
     onLost: useCallback(
       (loss: OutputLoss) =>
@@ -516,19 +517,25 @@ export default function App() {
     auditionRef.current = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord);
   });
 
-  const selectLane = useEvent((next: LaneSelection) => {
+  const selectLane = useEvent((next: LaneSelection, quiet = false) => {
     setLaneSelection(next);
+    if (quiet) return;
     const { kind, pitch } = patternRef.current.lanes[next.lane];
     if (next.start === null && !isPlaying) playKind(kind, pitch);
   });
 
-  const lane = pattern.lanes[laneSelection.lane];
-  const heldNote = lane.notes.find((note) => note.start === laneSelection.start) ?? null;
+  // Undo can remove the layer that was selected.
+  useEffect(() => {
+    const last = pattern.lanes.length - 1;
+    if (laneSelection.lane > Math.max(0, last)) setLaneSelection({ lane: Math.max(0, last), start: null });
+  }, [laneSelection.lane, pattern.lanes.length]);
+  const lane: Lane | undefined = pattern.lanes[laneSelection.lane];
+  const heldNote = lane?.notes.find((note) => note.start === laneSelection.start) ?? null;
   const setLanePitch = (value: number) => {
     editLane(laneSelection.lane, (current) =>
       heldNote ? tuneNote(current, heldNote.start, value) : current.pitch === value ? current : { ...current, pitch: value },
     );
-    if (!isPlaying) playKind(lane.kind, heldNote ? lane.pitch + value : value);
+    if (lane && !isPlaying) playKind(lane.kind, heldNote ? lane.pitch + value : value);
   };
 
   const toggleLaneMute = useEvent((index: number) => {
@@ -536,8 +543,38 @@ export default function App() {
     editLane(index, (current) => ({ ...current, muted: !current.muted }));
   });
 
+  const insertLane = (at: number, next: Lane) => {
+    endGesture();
+    applyPattern((current) => ({ ...current, lanes: [...current.lanes.slice(0, at), next, ...current.lanes.slice(at)] }));
+    setLaneSelection({ lane: at, start: null });
+  };
+
+  /** Adds the next suggested sound and opens the menu on it, so choosing another is one press. */
+  const addLane = useEvent((anchor: HTMLElement) => {
+    const { lanes, key } = patternRef.current;
+    if (lanes.length >= LANES) return;
+    const next = newLane(suggestKind(lanes), key);
+    insertLane(lanes.length, next);
+    pickerAnchorRef.current = anchor;
+    setPicker({ page: 'layers', index: lanes.length });
+    if (!isPlaying) playKind(next.kind, next.pitch);
+  });
+
+  const duplicateLane = useEvent((index: number) => {
+    const { lanes } = patternRef.current;
+    if (lanes.length < LANES) insertLane(index + 1, lanes[index]);
+  });
+
+  const deleteLane = useEvent((index: number) => {
+    endGesture();
+    const { name } = getInstrument(patternRef.current.lanes[index].kind);
+    applyPattern((current) => ({ ...current, lanes: current.lanes.filter((_, i) => i !== index) }));
+    setLaneSelection({ lane: Math.max(0, index - 1), start: null });
+    notify(`${name} deleted. Undo brings it back.`);
+  });
+
   /** The Tune slider follows whatever is selected on the page. */
-  const tuneTarget = (): TuneTarget => {
+  const tuneTarget = (): TuneTarget | null => {
     const toNote = (value: number) => clamp(Math.round(value), -PITCH_RANGE, PITCH_RANGE);
     if (page === 'pads') {
       const pad = pads.pads[pads.selected];
@@ -552,6 +589,7 @@ export default function App() {
       };
     }
     if (page === 'layers') {
+      if (!lane) return null;
       const inst = getInstrument(lane.kind);
       return {
         name: inst.name,
@@ -720,7 +758,7 @@ export default function App() {
     if (page === 'layers') {
       applyPattern({ ...base, lanes: shuffleLanes(base.lanes, barsIn(base), base) });
       setLaneSelection({ lane: 0, start: null });
-      notify('New chords under your beat. Undo brings the old ones back.');
+      notify('New chords under your beat. Undo takes them away.');
       return;
     }
     const steps = generateShuffleSteps(base.rowInstruments, barsIn(base));
@@ -736,11 +774,11 @@ export default function App() {
     endGesture();
     const current = patternRef.current;
     if (page === 'layers') {
-      if (current.lanes.every((item) => item.notes.length === 0)) {
-        notify('The layers are already clear.');
+      if (current.lanes.length === 0) {
+        notify('There are no layers to clear.');
         return;
       }
-      applyPattern((latest) => ({ ...latest, lanes: latest.lanes.map((item) => ({ ...item, notes: [] })) }));
+      applyPattern((latest) => ({ ...latest, lanes: [] }));
       notify('Layers cleared. Undo brings them back.');
       return;
     }
@@ -953,7 +991,7 @@ export default function App() {
   const swipeNote = swipe
     ? noteFor(getInstrument(pattern.rowInstruments[swipe.row]), resolveNote(pattern, swipe.row, swipe.step).offset)
     : '';
-  const soloName = getInstrument(page === 'layers' ? lane.kind : pattern.rowInstruments[selection.row]).name;
+  const soloName = getInstrument(page === 'layers' && lane ? lane.kind : pattern.rowInstruments[selection.row]).name;
 
   const pickerProps = () => {
     if (!picker) return null;
@@ -969,14 +1007,19 @@ export default function App() {
       };
     }
     if (picker.page === 'layers') {
+      const target = pattern.lanes[index];
+      if (!target) return null;
       return {
         target: `layer ${index + 1}`,
-        currentKind: pattern.lanes[index].kind,
-        muted: pattern.lanes[index].muted,
+        currentKind: target.kind,
+        muted: target.muted,
         onSelect: (kind: InstrumentKind) => {
           endGesture();
-          editLane(index, (current) => (current.kind === kind ? current : { ...current, kind }));
-          if (!isPlaying) playKind(kind, pattern.lanes[index].pitch);
+          // A layer still on its home note moves to the new sound's home note.
+          const isHome = target.pitch === homePitch(target.kind, pattern.key);
+          const pitch = isHome ? homePitch(kind, pattern.key) : target.pitch;
+          editLane(index, (current) => (current.kind === kind ? current : { ...current, kind, pitch }));
+          if (!isPlaying) playKind(kind, pitch);
         },
         onToggleMute: () => toggleLaneMute(index),
       };
@@ -1071,6 +1114,9 @@ export default function App() {
               onGestureStart={beginGesture}
               onGestureEnd={endGesture}
               onSelect={selectLane}
+              onAdd={addLane}
+              onDuplicate={duplicateLane}
+              onDelete={deleteLane}
               onOpenPicker={openLanePicker}
               onToggleMute={toggleLaneMute}
               onAudition={auditionLane}
@@ -1090,6 +1136,7 @@ export default function App() {
         <footer className="dock">
           {panel && (
             <section className="panel" aria-label={panel === 'sound' ? 'Sound controls' : 'Effects'}>
+              <PanelHandle onHide={() => showPanel(null)} />
               {panel === 'sound' ? (
                 <SoundPanel
                   pattern={pattern}
@@ -1161,15 +1208,6 @@ export default function App() {
               </button>
               <button type="button" className="key hasText" aria-expanded={panel === 'fx'} onClick={() => showPanel(panel === 'fx' ? null : 'fx')}>
                 Effects
-              </button>
-              <button
-                type="button"
-                className="key wideOnly"
-                aria-label={panel ? 'Hide controls' : 'Show controls'}
-                title={panel ? 'Hide controls (H)' : 'Show controls (H)'}
-                onClick={() => showPanel(panel ? null : lastTabRef.current)}
-              >
-                {panel ? <ChevronDown size={17} aria-hidden="true" /> : <ChevronUp size={17} aria-hidden="true" />}
               </button>
             </div>
           </div>

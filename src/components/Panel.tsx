@@ -1,4 +1,4 @@
-import { RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { BEAT_FX, HOLD_FX } from '../audio/roomFx';
 import { CHORD_MODES, KEY_NAMES, SCALES, type ChordMode, type ScaleId } from '../audio/harmony';
@@ -25,7 +25,8 @@ export interface TuneTarget {
 
 interface SoundPanelProps {
   pattern: PatternSnapshot;
-  tune: TuneTarget;
+  /** Null when the page has nothing to tune yet. */
+  tune: TuneTarget | null;
   volume: number;
   muted: boolean;
   /** Headphone level, or null while cue is off. */
@@ -101,6 +102,7 @@ export function SoundPanel({
         </div>
       </section>
 
+      {tune ? (
       <section aria-label="Tune">
         <div className="tuneHead">
           <span className="tuneName" style={{ color: tune.color }}>
@@ -136,6 +138,11 @@ export function SoundPanel({
           </button>
         </div>
       </section>
+      ) : (
+        <section aria-label="Tune">
+          <p className="tuneEmpty">Add a layer to tune it.</p>
+        </section>
+      )}
 
       <section aria-label="Harmony">
         <Choice label="Key" value={pattern.key} disabled={pattern.scale === 'free'} onChange={(key) => onFeel({ key: Number(key) })}>
@@ -184,6 +191,39 @@ export function SoundPanel({
 
 export const FX_KEYS = ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'] as const;
 export const ROLL_KEYS = ['z', 'x', 'c', 'v', 'b'] as const;
+
+/** Tap it or swipe it down. */
+export function PanelHandle({ onHide }: { onHide: () => void }) {
+  return (
+    <button
+      type="button"
+      className="panelHandle"
+      title="Hide controls (H)"
+      onClick={onHide}
+      onPointerDown={(event) => {
+        const { currentTarget, pointerId, clientY } = event;
+        currentTarget.setPointerCapture(pointerId);
+        const onMove = (move: PointerEvent) => {
+          if (move.pointerId === pointerId && move.clientY - clientY > 24) {
+            stop();
+            onHide();
+          }
+        };
+        const stop = () => {
+          currentTarget.removeEventListener('pointermove', onMove);
+          currentTarget.removeEventListener('pointerup', stop);
+          currentTarget.removeEventListener('pointercancel', stop);
+        };
+        currentTarget.addEventListener('pointermove', onMove);
+        currentTarget.addEventListener('pointerup', stop);
+        currentTarget.addEventListener('pointercancel', stop);
+      }}
+    >
+      Hide controls
+      <ChevronDown size={15} aria-hidden="true" />
+    </button>
+  );
+}
 
 export function FxPanel({ perform, isPlaying, showKeys }: { perform: PerformApi; isPlaying: boolean; showKeys: boolean }) {
   const { filter, latch } = perform;

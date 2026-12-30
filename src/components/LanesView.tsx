@@ -8,10 +8,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Minus, Plus, Trash2 } from 'lucide-react';
+import { Ellipsis, Minus, Plus, Trash2 } from 'lucide-react';
 import { PITCH_RANGE, STEPS, getInstrument, noteFor } from '../data/instruments';
 import type { HeadStore } from '../lib/heads';
 import {
+  LANES,
   addNote,
   freeSpan,
   lengthLabel,
@@ -28,7 +29,7 @@ import { SWIPE_START, swipeNotches } from '../lib/swipe';
 import { stepsIn, type PatternSnapshot } from '../lib/state';
 import { useEvent } from '../hooks/useEvent';
 import { useFeel } from './Board';
-import { SoundBar } from './SoundBar';
+import { LaneMenu } from './LaneMenu';
 
 export interface LaneSelection {
   lane: number;
@@ -47,7 +48,11 @@ interface LanesViewProps {
   onEdit: (lane: number, change: (lane: Lane) => Lane, live?: boolean) => void;
   onGestureStart: () => void;
   onGestureEnd: () => void;
-  onSelect: (selection: LaneSelection) => void;
+  /** Picking a layer sounds it, unless `quiet`. */
+  onSelect: (selection: LaneSelection, quiet?: boolean) => void;
+  onAdd: (anchor: HTMLElement) => void;
+  onDuplicate: (lane: number) => void;
+  onDelete: (lane: number) => void;
   onOpenPicker: (lane: number, anchor: HTMLElement) => void;
   onToggleMute: (lane: number) => void;
   /** Hold a sound while the pointer is down. Silent while the loop is playing, which already plays it. */
@@ -73,7 +78,7 @@ interface LaneRowProps {
   onNoteKey: (event: ReactKeyboardEvent, index: number, note: HeldNote) => void;
   onSelect: (selection: LaneSelection) => void;
   onRemove: (index: number, start: number) => void;
-  onOpenPicker: (lane: number, anchor: HTMLElement) => void;
+  onOpenMenu: (lane: number, anchor: HTMLElement) => void;
   onToggleMute: (lane: number) => void;
 }
 
@@ -88,7 +93,7 @@ const LaneRow = memo(function LaneRow({
   onNoteKey,
   onSelect,
   onRemove,
-  onOpenPicker,
+  onOpenMenu,
   onToggleMute,
 }: LaneRowProps) {
   const inst = getInstrument(lane.kind);
@@ -102,36 +107,33 @@ const LaneRow = memo(function LaneRow({
         <button
           type="button"
           className="rowPick"
-          aria-haspopup={compact ? undefined : 'dialog'}
-          aria-pressed={compact ? isCurrent : undefined}
-          aria-label={compact ? `Select layer ${index + 1}, ${inst.name}` : `Layer ${index + 1}: ${inst.name}. Change sound`}
-          onClick={(event) => (compact ? onSelect({ lane: index, start: null }) : onOpenPicker(index, event.currentTarget))}
+          aria-pressed={isCurrent}
+          aria-label={`Select layer ${index + 1}, ${inst.name}, ${heardName(feel, lane, 0)}${lane.muted ? ', muted' : ''}`}
+          onClick={() => onSelect({ lane: index, start: null })}
         >
           <span className="rowName">{inst.name}</span>
+          <span className="laneNote">{lane.muted ? 'Muted' : heardName(feel, lane, 0)}</span>
         </button>
         {!compact && (
-          <>
-            <button
-              type="button"
-              className="rowNote"
-              aria-pressed={isCurrent}
-              aria-label={`Tune layer ${index + 1}, ${inst.name}. Sounds ${heardName(feel, lane, 0)}`}
-              title="Select to tune"
-              onClick={() => onSelect({ lane: index, start: null })}
-            >
-              {heardName(feel, lane, 0)}
-            </button>
-            <button
-              type="button"
-              className="rowMute"
-              aria-pressed={lane.muted}
-              aria-label={`Mute layer ${index + 1}, ${inst.name}`}
-              onClick={() => onToggleMute(index)}
-            >
-              M
-            </button>
-          </>
+          <button
+            type="button"
+            className="rowMute"
+            aria-pressed={lane.muted}
+            aria-label={`Mute layer ${index + 1}, ${inst.name}`}
+            onClick={() => onToggleMute(index)}
+          >
+            M
+          </button>
         )}
+        <button
+          type="button"
+          className="laneMore"
+          aria-haspopup="menu"
+          aria-label={`Options for layer ${index + 1}, ${inst.name}`}
+          onClick={(event) => onOpenMenu(index, event.currentTarget)}
+        >
+          <Ellipsis size={18} aria-hidden="true" />
+        </button>
       </div>
       <div className="laneTrack" data-lane={index} onPointerDown={(event) => onTrackDown(event, index)}>
         {lane.notes.map((note) => {
@@ -161,7 +163,7 @@ const LaneRow = memo(function LaneRow({
   );
 });
 
-/** Sixteen sounds that hold for as long as you draw them, looping with the tiles. */
+/** Sounds that hold for as long as you draw them, looping with the tiles. Add up to sixteen. */
 export function LanesView({
   pattern,
   heads,
@@ -172,16 +174,31 @@ export function LanesView({
   onGestureStart,
   onGestureEnd,
   onSelect,
+  onAdd,
+  onDuplicate,
+  onDelete,
   onOpenPicker,
   onToggleMute,
   onAudition,
 }: LanesViewProps) {
   const loop = stepsIn(pattern);
   const feel = useFeel(pattern);
+  const hasLanes = pattern.lanes.length > 0;
   const bodyRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ lane: number; anchor: HTMLElement } | null>(null);
+  const closeMenu = useEvent(() => setMenu(null));
+  const openMenu = useEvent((index: number, anchor: HTMLElement) => {
+    onSelect({ lane: index, start: null }, true);
+    setMenu({ lane: index, anchor });
+  });
   const cleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => cleanupRef.current?.(), []);
+
+  // A layer you just added may be below the fold.
+  useEffect(() => {
+    bodyRef.current?.querySelector('.laneRow.is-current')?.scrollIntoView({ block: 'nearest' });
+  }, [selection.lane, pattern.lanes.length]);
 
   // Four bars on a phone puts a step at five pixels. Snap to something a finger can hit.
   const [snap, setSnap] = useState(1);
@@ -196,7 +213,7 @@ export function LanesView({
     const observer = new ResizeObserver(measure);
     observer.observe(track);
     return () => observer.disconnect();
-  }, [loop]);
+  }, [hasLanes, loop]);
 
   // One line glides across on the compositor. Held notes light up as it reaches them.
   useEffect(() => {
@@ -230,7 +247,7 @@ export function LanesView({
       unsubscribe();
       glide?.cancel();
     };
-  }, [followDraft, heads, loop]);
+  }, [followDraft, hasLanes, heads, loop]);
 
   const handleTrackDown = useEvent((event: ReactPointerEvent<HTMLDivElement>, index: number) => {
     if (event.button !== 0) return;
@@ -366,28 +383,48 @@ export function LanesView({
   });
 
   const lane = pattern.lanes[selection.lane];
-  const note = lane.notes.find((item) => item.start === selection.start) ?? null;
-  const addAtGap = () => {
+  const note = lane?.notes.find((item) => item.start === selection.start) ?? null;
+  const addAtGap = (index: number) => {
     for (let start = 0; start < loop; start += 4) {
-      if (freeSpan(lane, start, loop).to - start < 4) continue;
-      onEdit(selection.lane, (current) => addNote(current, start, 8, loop));
-      onSelect({ lane: selection.lane, start });
+      if (freeSpan(pattern.lanes[index], start, loop).to - start < 4) continue;
+      onEdit(index, (current) => addNote(current, start, 8, loop));
+      onSelect({ lane: index, start });
       return;
     }
   };
   const stretch = (by: number) => {
     if (note) onEdit(selection.lane, (current) => stretchEnd(current, note.start, note.start + note.length + by, loop));
   };
+  const count = pattern.lanes.length;
 
+  if (count === 0) {
+    return (
+      <div className="tray lanesEmpty" role="group" aria-label="Layers">
+        <h2>Hold a sound under your beat</h2>
+        <p>Add a layer, then drag along its line. It plays for as long as you draw. Shuffle writes chords for you.</p>
+        <button type="button" className="key hasText is-bone" onClick={(event) => onAdd(event.currentTarget)}>
+          <Plus size={17} aria-hidden="true" />
+          Add a layer
+        </button>
+      </div>
+    );
+  }
+
+  const menuLane = menu ? pattern.lanes[menu.lane] : undefined;
   return (
     <div className={`tray lanes ${compact ? 'is-compact' : ''}`} role="group" aria-label="Layers">
-      <SoundBar
-        kind={lane.kind}
-        note={heardName(feel, lane, note?.offset ?? 0)}
-        muted={lane.muted}
-        onOpenPicker={(anchor) => onOpenPicker(selection.lane, anchor)}
-        onToggleMute={compact ? () => onToggleMute(selection.lane) : undefined}
-      >
+      <div className="laneBar">
+        <button
+          type="button"
+          className="key hasText"
+          onClick={(event) => onAdd(event.currentTarget)}
+          disabled={count >= LANES}
+          aria-label="Add a layer"
+          title={count >= LANES ? 'Sixteen is the most' : undefined}
+        >
+          <Plus size={16} aria-hidden="true" />
+          Layer
+        </button>
         {note ? (
           <>
             <div className="noteTools" role="group" aria-label="Note length">
@@ -404,15 +441,11 @@ export function LanesView({
             </button>
           </>
         ) : (
-          <button type="button" className="key hasText" onClick={addAtGap}>
-            <Plus size={15} aria-hidden="true" />
-            Note
-          </button>
+          <p className="soundHint">Drag along a line to hold a sound. Drag its end to stretch it, or up and down to tune it.</p>
         )}
-        <p className="soundHint">Drag along a line to hold a sound. Drag its end to stretch it, or up and down to tune it.</p>
-      </SoundBar>
+      </div>
 
-      <div className="laneBody" ref={bodyRef} style={{ '--loop': loop, '--beats': loop / 4, '--grid': loop / snap } as CSSProperties}>
+      <div className="laneBody" ref={bodyRef} style={{ '--lanes': count, '--loop': loop, '--beats': loop / 4, '--grid': loop / snap } as CSSProperties}>
         <div className="laneRuler" aria-hidden="true">
           <span />
           <div>
@@ -436,7 +469,7 @@ export function LanesView({
             onNoteKey={handleNoteKey}
             onSelect={onSelect}
             onRemove={remove}
-            onOpenPicker={onOpenPicker}
+            onOpenMenu={openMenu}
             onToggleMute={onToggleMute}
           />
         ))}
@@ -447,6 +480,25 @@ export function LanesView({
           </div>
         </div>
       </div>
+      {menu && menuLane && (
+        <LaneMenu
+          name={getInstrument(menuLane.kind).name}
+          anchor={menu.anchor}
+          onClose={closeMenu}
+          items={[
+            { label: 'Change sound', onPick: () => onOpenPicker(menu.lane, menu.anchor) },
+            { label: 'Add a note', onPick: () => addAtGap(menu.lane) },
+            { label: menuLane.muted ? 'Unmute' : 'Mute', onPick: () => onToggleMute(menu.lane) },
+            { label: 'Duplicate', disabled: count >= LANES, onPick: () => onDuplicate(menu.lane) },
+            {
+              label: 'Clear notes',
+              disabled: menuLane.notes.length === 0,
+              onPick: () => onEdit(menu.lane, (current) => ({ ...current, notes: [] })),
+            },
+            { label: 'Delete layer', danger: true, onPick: () => onDelete(menu.lane) },
+          ]}
+        />
+      )}
     </div>
   );
 }

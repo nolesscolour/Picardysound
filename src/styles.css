@@ -21,6 +21,8 @@
   --recess: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.055);
   --label-w: clamp(196px, 16vw, 270px);
   --side: 14px;
+  --tray: 12px;
+  --dock: 72px;
   --control: 42px;
 }
 
@@ -414,7 +416,7 @@ kbd {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 12px;
+  padding: var(--tray);
   border-radius: 4px;
   background: var(--well);
   box-shadow: inset 0 2px 7px #000, inset 0 0 0 1px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.07);
@@ -809,7 +811,6 @@ kbd {
 
 .soundHint {
   flex: 1;
-  order: 9;
   overflow: hidden;
   padding-left: 8px;
   text-overflow: ellipsis;
@@ -818,13 +819,145 @@ kbd {
 
 /* --------------------------------- layers -------------------------------- */
 
+.lanes {
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.lanes,
+.laneRow,
+.laneRuler,
+.laneOverlay {
+  --label-w: 248px;
+}
+
+/* Every line is tall enough for a finger. With only a few, they grow; with many, the tray scrolls. */
 .laneBody {
   position: relative;
   display: grid;
+  flex: 1 0 auto;
+  align-content: start;
+  grid-template-rows: 16px repeat(var(--lanes), minmax(46px, 68px));
+  gap: 4px;
+}
+
+/* Stays put while the lines scroll, so + is always in reach. */
+.laneBar {
+  position: sticky;
+  top: calc(var(--tray) * -1);
+  z-index: 3;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-top: calc(var(--tray) * -1);
+  padding: var(--tray) 0 10px;
+  background: var(--well);
+}
+
+.laneRow {
+  scroll-margin-top: 84px;
+}
+
+.lanesEmpty {
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.lanesEmpty p {
+  max-width: 44ch;
+  margin-bottom: 10px;
+  color: var(--dim);
+  text-wrap: balance;
+}
+
+.laneRow .rowPick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  touch-action: pan-y;
+}
+
+.laneRow .rowName {
   flex: 1;
-  grid-template-rows: 16px repeat(16, minmax(0, 1fr));
-  gap: 3px;
-  min-height: 0;
+}
+
+.laneNote {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.laneMore,
+.laneRow .rowMute {
+  align-self: stretch;
+  width: 40px;
+}
+
+.laneMore {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--dim);
+}
+
+.laneRow .rowMute[aria-pressed='true'] {
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  margin-inline: 6px;
+}
+
+.laneRow .rowLabel {
+  padding-right: 10px;
+}
+
+@media (hover: hover) {
+  .laneMore:hover {
+    color: #fff;
+    background: #1d1e20;
+  }
+}
+
+.menuLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+}
+
+.laneMenu {
+  position: absolute;
+  display: grid;
+  min-width: 200px;
+  padding: 5px;
+  border-radius: 4px;
+  background: linear-gradient(#2a2a2d, #222225);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px #000, 0 18px 44px #000;
+}
+
+.laneMenu button {
+  height: 44px;
+  padding: 0 14px;
+  text-align: left;
+}
+
+.laneMenu button:disabled {
+  color: #6d6c68;
+}
+
+.laneMenu button.is-danger {
+  color: var(--warn);
+}
+
+.laneMenu button:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .laneMenu button:hover:not(:disabled) {
+    background: #35363a;
+  }
 }
 
 .laneRow,
@@ -1262,7 +1395,30 @@ kbd {
 /* --------------------------------- panel --------------------------------- */
 
 .panel {
-  padding: 14px var(--side) 2px;
+  padding: 0 var(--side) 2px;
+}
+
+.panelHandle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 34px;
+  color: var(--dim);
+  font-size: 13px;
+  touch-action: none;
+}
+
+@media (hover: hover) {
+  .panelHandle:hover {
+    color: #fff;
+  }
+}
+
+.tuneEmpty {
+  color: var(--dim);
+  line-height: var(--control);
 }
 
 .panelPage {
@@ -1808,7 +1964,9 @@ kbd {
 
 .toast {
   position: fixed;
-  bottom: max(20px, env(safe-area-inset-bottom));
+  /* Above the dock, and never in the way of a finger. */
+  bottom: calc(var(--dock) + 14px + env(safe-area-inset-bottom));
+  pointer-events: none;
   left: 50%;
   z-index: 70;
   width: max-content;
@@ -1860,6 +2018,7 @@ kbd {
 @media (max-width: 860px), (max-height: 560px) {
   :root {
     --side: 8px;
+    --tray: 8px;
     --label-w: 96px;
   }
 
@@ -1877,27 +2036,31 @@ kbd {
     min-width: 0;
   }
 
-  .tray {
-    padding: 8px;
-  }
-
-  /* Lines stay thick enough for a finger. If they don't all fit, scroll by the names. */
-  .lanes {
-    overflow: hidden auto;
-    scrollbar-width: none;
-  }
-
-  .laneBody {
-    flex: 1 0 auto;
-    grid-template-rows: 16px repeat(16, minmax(23px, 1fr));
-  }
-
-  .laneRow .rowLabel {
-    padding-right: 6px;
+  .lanes,
+  .laneRow,
+  .laneRuler,
+  .laneOverlay {
+    --label-w: 132px;
   }
 
   .laneRow .rowPick {
-    touch-action: pan-y;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 1px;
+  }
+
+  .laneRow .rowName {
+    flex: none;
+  }
+
+  .laneNote {
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .laneMore {
+    width: 36px;
   }
 
   .laneRow .rowPick {
@@ -1919,7 +2082,7 @@ kbd {
     bottom: 100%;
     left: 0;
     max-height: 66dvh;
-    padding: 12px var(--side);
+    padding: 0 var(--side) 12px;
     overflow: auto;
     overscroll-behavior: contain;
     background: #1b1b1e;
@@ -2005,6 +2168,10 @@ kbd {
 }
 
 @media (max-width: 720px) and (min-height: 561px), (max-width: 599px) {
+  :root {
+    --dock: 114px;
+  }
+
   .wordmark {
     display: none;
   }
@@ -2141,11 +2308,6 @@ kbd {
     padding: 0 13px;
   }
 
-  /* With a note selected its length matters more. Mute is still in the sound menu. */
-  .soundBar:has(.noteTools) .rowMute,
-  .soundBar:has(.noteTools) .soundNote {
-    display: none;
-  }
 }
 
 @media (max-width: 380px) {
@@ -2189,6 +2351,7 @@ kbd {
 @media (max-height: 560px) and (min-width: 600px) {
   :root {
     --control: 38px;
+    --tray: 6px;
   }
 
   .topBar {
@@ -2223,7 +2386,7 @@ kbd {
   }
 
   .tray {
-    padding: 6px 8px;
+    padding: var(--tray) 8px;
   }
 
   .board {
@@ -2241,21 +2404,12 @@ kbd {
   }
 
   .laneBody {
-    grid-template-rows: 11px repeat(16, minmax(23px, 1fr));
+    grid-template-rows: 11px repeat(var(--lanes), minmax(38px, 60px));
     gap: 2px;
   }
 
-  .laneRow .rowName {
-    font-size: 11px;
-    line-height: 1;
-  }
-
-  .held {
-    font-size: 10px;
-  }
-
-  .lanes .soundBar {
-    margin-bottom: 6px;
+  .laneBar {
+    padding-bottom: 6px;
   }
 
   .padSide {

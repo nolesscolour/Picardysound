@@ -182,7 +182,7 @@ export function InstrumentPicker({
                       <span className="instText">
                         <span className="instOptionName">{instrument.name}</span>
                         <span className="instOptionRole">
-                          {instrument.role} · {baseNoteLabel(instrument)}
+                          {instrument.pitched ? `${instrument.role} · ${baseNoteLabel(instrument)}` : instrument.role}
                         </span>
                       </span>
                       {active && <Check size={16} className="instCheck" aria-hidden="true" />}

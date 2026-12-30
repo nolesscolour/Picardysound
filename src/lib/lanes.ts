@@ -21,8 +21,28 @@ export interface Lane {
   notes: HeldNote[];
 }
 
-/** Voices and tunings chosen so neighbouring lanes stack into chords. */
-const DEFAULT_LANES: [InstrumentKind, number][] = [
+/** Sounds offered to new layers, in an order that fills a track out well. */
+const SUGGESTED: InstrumentKind[] = ['pad', 'bass', 'organ', 'breath', 'piano', 'bells', 'drone', 'acid', 'kalimba', 'guitar', 'rain'];
+
+/** Tuning that puts a sound on the home note, so a new layer always fits. */
+export function homePitch(kind: InstrumentKind, key: number): number {
+  const inst = getInstrument(kind);
+  if (!inst.pitched || inst.baseMidi === undefined || kind === 'kick') return 0;
+  const up = (((key - inst.baseMidi) % 12) + 12) % 12;
+  return up > 6 ? up - 12 : up;
+}
+
+export function newLane(kind: InstrumentKind, key: number): Lane {
+  return { kind, pitch: homePitch(kind, key), muted: false, notes: [] };
+}
+
+/** The first suggestion that isn't in use yet. */
+export function suggestKind(lanes: Lane[]): InstrumentKind {
+  return SUGGESTED.find((kind) => lanes.every((lane) => lane.kind !== kind)) ?? SUGGESTED[lanes.length % SUGGESTED.length];
+}
+
+/** Layers once came as a fixed set of sixteen. The ones nobody touched are dropped when an old loop is opened. */
+const OLD_SET: [InstrumentKind, number][] = [
   ['pad', -3],
   ['pad', 0],
   ['pad', 4],
@@ -41,12 +61,8 @@ const DEFAULT_LANES: [InstrumentKind, number][] = [
   ['rain', 0],
 ];
 
-export function createLanes(): Lane[] {
-  return DEFAULT_LANES.map(([kind, pitch]) => ({ kind, pitch, muted: false, notes: [] }));
-}
-
-export function isDefaultLane(lane: Lane, index: number): boolean {
-  const [kind, pitch] = DEFAULT_LANES[index];
+function isUntouchedOldLane(lane: Lane, index: number): boolean {
+  const [kind, pitch] = OLD_SET[index];
   return lane.kind === kind && lane.pitch === pitch && !lane.muted && lane.notes.length === 0;
 }
 
@@ -149,28 +165,22 @@ export function lanesKey(lanes: Lane[]): string {
 }
 
 export function coerceLanes(raw: unknown, loop: number): Lane[] {
-  const defaults = createLanes();
-  if (!Array.isArray(raw)) return defaults;
+  if (!Array.isArray(raw)) return [];
   const whole = (value: unknown, min: number, max: number) =>
     typeof value === 'number' && Number.isFinite(value) ? clamp(Math.round(value), min, max) + 0 : null;
-  return defaults.map((fallback, index) => {
-    const lane = raw[index] as Partial<Lane> | null | undefined;
-    if (!lane || typeof lane !== 'object') return fallback;
-    let result: Lane = {
-      kind: isInstrumentKind(lane.kind) ? lane.kind : fallback.kind,
-      pitch: whole(lane.pitch, -PITCH_RANGE, PITCH_RANGE) ?? fallback.pitch,
-      muted: lane.muted === true,
-      notes: [],
-    };
-    for (const note of Array.isArray(lane.notes) ? (lane.notes as (Partial<HeldNote> | null)[]) : []) {
+  const lanes = raw.slice(0, LANES).flatMap((item: Partial<Lane> | null): Lane[] => {
+    if (!item || !isInstrumentKind(item.kind)) return [];
+    let lane: Lane = { kind: item.kind, pitch: whole(item.pitch, -PITCH_RANGE, PITCH_RANGE) ?? 0, muted: item.muted === true, notes: [] };
+    for (const note of Array.isArray(item.notes) ? (item.notes as (Partial<HeldNote> | null)[]) : []) {
       const start = whole(note?.start, 0, loop - 1);
       const length = whole(note?.length, 1, loop);
       if (start === null || length === null) continue;
-      const added = addNote(result, start, length, loop);
-      if (added !== result) result = tuneNote(added, start, whole(note?.offset, -PITCH_RANGE, PITCH_RANGE) ?? 0);
+      const added = addNote(lane, start, length, loop);
+      if (added !== lane) lane = tuneNote(added, start, whole(note?.offset, -PITCH_RANGE, PITCH_RANGE) ?? 0);
     }
-    return result;
+    return [lane];
   });
+  return lanes.length === LANES ? lanes.filter((lane, index) => !isUntouchedOldLane(lane, index)) : lanes;
 }
 
 /** Chord roots as scale notes above or below home, one per bar. */
@@ -181,26 +191,31 @@ const PROGRESSIONS = [
   [0, -1, -2, -1],
 ];
 
-/** Held chords and a bass line that fit the key. Keeps the voices already on each lane. */
-export function shuffleLanes(lanes: Lane[], bars: number, feel: { key: number; scale: ScaleId }): Lane[] {
+/** A three-note chord and a bass, for when there are no layers to work with. */
+function chordSet(key: number, scale: ScaleId): Lane[] {
+  const chord = Math.random() < 0.5 ? 'pad' : 'organ';
+  const base = getInstrument(chord).baseMidi ?? 60;
+  const home = newLane(chord, key);
+  const stacked = [0, 2, 4].map((up) => ({ ...home, pitch: stepInScale(base + home.pitch, key, scale, up) - base }));
+  return [...stacked, newLane('bass', key)];
+}
+
+/** New held notes that follow one set of chords in your key. Your layers keep their sounds. */
+export function shuffleLanes(current: Lane[], bars: number, feel: { key: number; scale: ScaleId }): Lane[] {
   const pick = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
-  const roots = pick(PROGRESSIONS);
+  const lanes = current.length > 0 ? current : chordSet(feel.key, feel.scale);
+  // One bar only has room for two chords, so make sure they differ.
+  const roots = pick(PROGRESSIONS.filter((chords) => bars > 1 || chords[0] !== chords[1]));
   const loop = bars * STEPS;
   const size = bars === 1 ? 8 : STEPS;
-  const chordLanes = pick([
-    [0, 1, 2],
-    [4, 5, 6],
-  ]);
-  const used = new Set([...chordLanes, 8]);
-  if (Math.random() < 0.5) used.add(pick([3, 7]));
-  return lanes.map((lane, index) => {
-    const notes: HeldNote[] = [];
-    if (used.has(index)) {
-      const base = (getInstrument(lane.kind).baseMidi ?? 60) + lane.pitch;
-      for (let start = 0, i = 0; start < loop; start += size, i++) {
-        notes.push({ start, length: index === 8 ? pick([size - 4, size - 2, size]) : size, offset: clamp(stepInScale(base, feel.key, feel.scale, roots[i % 4]) - base, -PITCH_RANGE, PITCH_RANGE) });
-      }
-    }
-    return { ...lane, muted: false, notes };
+  return lanes.map((lane) => {
+    const base = (getInstrument(lane.kind).baseMidi ?? 60) + lane.pitch;
+    const isBass = lane.kind === 'bass' || lane.kind === 'acid';
+    const notes = Array.from({ length: loop / size }, (_, i) => ({
+      start: i * size,
+      length: isBass ? pick([size - 4, size - 2, size]) : size,
+      offset: clamp(stepInScale(base, feel.key, feel.scale, roots[i % 4]) - base, -PITCH_RANGE, PITCH_RANGE),
+    }));
+    return { ...lane, notes };
   });
 }

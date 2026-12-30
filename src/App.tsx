@@ -32,8 +32,11 @@ import { LANES, homePitch, newLane, shuffleLanes, suggestKind, tuneNote, type La
 import { layersHaveSound, nextOffset, resolveKind, resolveNote, type PlayedNote } from './lib/layers';
 import { PAD_KEYS, nextPadOffset, recordPad, rowForPad, type Pad } from './lib/pads';
 import {
+  addImported,
   deleteRecording,
+  findSlots,
   freeSlot,
+  getRecording,
   loadRecordings,
   padsWithStandIns,
   recordingsVersion,
@@ -60,6 +63,18 @@ import {
   type PatternSnapshot,
 } from './lib/state';
 import { UPDATE_READY } from './lib/update';
+import {
+  FILE_EXTENSION,
+  LoopFileError,
+  MAX_FILE_BYTES,
+  decodeLoopFile,
+  describeFileProblem,
+  encodeLoopFile,
+  loopFileName,
+  moveSounds,
+  recordingsIn,
+} from './lib/loopFile';
+import { isAppleTouch, saveFile } from './lib/saveFile';
 
 type Page = 'beat' | 'layers' | 'pads';
 type PanelTab = 'sound' | 'fx';
@@ -222,7 +237,7 @@ export default function App() {
   const notify = useCallback((text: string) => {
     setToast({ id: Date.now() + Math.random(), text });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), Math.max(3000, text.length * 60));
   }, []);
 
   const [updateReady, setUpdateReady] = useState(false);
@@ -1049,6 +1064,53 @@ export default function App() {
   const closeInfo = useCallback(() => setInfoOpen(false), []);
   const closeTools = useCallback(() => setToolsOpen(false), []);
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleDownload = async () => {
+    try {
+      let loop = patternRef.current;
+      let bank = pads.pads;
+      for (const kind of recordingsIn(loop, bank)) {
+        if (getRecording(kind)) continue;
+        // Its recording is gone, so there is nothing to put in the file.
+        loop = withStandIns(loop, kind);
+        bank = padsWithStandIns(bank, kind);
+      }
+      const recordings = recordingsIn(loop, bank).map((kind) => getRecording(kind)!);
+      const bytes = await encodeLoopFile({ pattern: loop, pads: bank, recordings });
+      if (await saveFile(bytes, loopFileName(loop.bpm))) {
+        notify(recordings.length > 0 ? 'Loop downloaded, with your recordings in it.' : 'Loop downloaded.');
+      }
+    } catch {
+      notify('The loop couldn’t be downloaded. Try again.');
+    }
+  };
+
+  const handleImport = async (file: File) => {
+    try {
+      if (file.size > MAX_FILE_BYTES) throw new LoopFileError('foreign');
+      const loop = await decodeLoopFile(new Uint8Array(await file.arrayBuffer()));
+      const { slots, fresh, free } = findSlots(loop.recordings);
+      if (fresh.length > free) {
+        notify(`This loop brings ${fresh.length} recorded sounds and you have room for ${free}. Delete some of yours, then import it again.`);
+        return;
+      }
+      stopRecording();
+      endGesture();
+      const kept = await addImported(fresh);
+      const moved = moveSounds(loop.pattern, loop.pads, slots);
+      applyPattern(moved.pattern);
+      if (JSON.stringify(moved.pads) !== JSON.stringify(pads.pads)) pads.loadBank(moved.pads);
+      setSelection(firstActiveCell(moved.pattern));
+      setLaneSelection({ lane: 0, start: null });
+      setToolsOpen(false);
+      goTo('beat');
+      notify(kept ? 'Loop imported. Undo brings your last one back.' : 'Loop imported, but this browser won’t keep its recordings after you close the page.');
+    } catch (error) {
+      notify(describeFileProblem(error));
+    }
+  };
+
   const handleShare = async () => {
     try {
       // Audio is far too big for a link, so built-in sounds travel in place of recordings.
@@ -1542,6 +1604,8 @@ export default function App() {
           onShare={() => {
             void handleShare();
           }}
+          onDownload={() => void handleDownload()}
+          onImport={() => fileInputRef.current?.click()}
           isFullscreen={isFullscreen}
           onFullscreen={() => void toggleFullscreen()}
           onOpenCue={() => {
@@ -1560,6 +1624,20 @@ export default function App() {
       {cueOpen && <CuePanel cue={cue} onTest={handleCueTest} onClose={closeCue} />}
 
       {infoOpen && <InfoModal onClose={closeInfo} />}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        hidden
+        aria-label="Import a Picardysound loop"
+        accept={isAppleTouch ? undefined : FILE_EXTENSION}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // Cleared so the same file can be picked twice in a row.
+          event.target.value = '';
+          if (file) void handleImport(file);
+        }}
+      />
 
       {toast && (
         <div className="toast" role="status" aria-live="polite" key={toast.id}>

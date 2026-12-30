@@ -42,6 +42,10 @@ const MOVES = [
     title: 'Cue, then drop',
     body: 'Connect headphones with Cue to hear your edits before the room does. The screen shows both loops. Press Drop to swap yours in on the next bar.',
   },
+  {
+    title: 'Keep it or move it',
+    body: 'In the menu, Download loop saves one file with your tiles, layers, pads and recordings. Import loop opens it on another device. Only Picardysound files work.',
+  },
 ];
 
 const SHORTCUTS: Array<{ keys: string[]; label: string }> = [

@@ -81,6 +81,13 @@ No linter is configured. `npm run build` is the type-check gate.
 - `components/SoundRecorder.tsx` is a native `<dialog>`. `components/NoteKeys.tsx` and `hooks/useMidi.ts` share `pressKey`/`releaseKey` in `App.tsx`. `recordHeld` writes chords across layers of the same sound.
 - Web MIDI doesn't exist in Safari on any device.
 
+## Loop files
+
+- `lib/loopFile.ts` reads and writes `.picardy`: `PICARDY` + version byte, header length (uint32 LE), JSON header (pattern, pads, recording details), 16-bit PCM per recording, then an HMAC-SHA256 seal. Bump `FILE_VERSION` if the layout changes.
+- The seal stops edited, damaged and foreign files. Its key ships in the app, so it can't prove origin; everything inside is still coerced and bounds-checked.
+- Import changes nothing until the whole file passes. Recordings go to free slots through `findSlots`, never over the person's own, and `moveSounds` repoints the loop. It goes through `applyPattern`, so Undo works; pads use `loadBank`, so Put back works.
+- `accept` is left off on iPhone and iPad, where an unknown extension can grey out every file.
+
 ## New versions
 
 - The service worker shows a returning visitor the cached build first. `lib/update.ts` reloads into the new one if nothing has been touched, and otherwise offers it in Tools. Tools also shows the build's commit, so ask for that before debugging a report.

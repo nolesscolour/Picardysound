@@ -105,16 +105,20 @@ export function recordPad(pattern: PatternSnapshot, pad: Pad, step: number): Pat
   };
 }
 
+/** Saved or imported pads, with anything unusable replaced. Null when it isn't a bank at all. */
+export function coercePads(raw: unknown): Pad[] | null {
+  if (!Array.isArray(raw) || raw.length !== PADS) return null;
+  const pads = (raw as (Partial<Pad> | null)[]).map((pad, index) =>
+    pad && isInstrumentKind(pad.kind) && Number.isFinite(pad.offset)
+      ? { kind: pad.kind, offset: Math.round(clamp(pad.offset!, -PITCH_RANGE, PITCH_RANGE)) }
+      : KITS[0].pads[index],
+  );
+  return KITS.find((kit) => JSON.stringify(kit.pads) === JSON.stringify(pads))?.pads ?? pads;
+}
+
 export function loadPads(): Pad[] {
   try {
-    const raw = JSON.parse(window.localStorage.getItem(PADS_KEY) ?? 'null') as Partial<Pad>[] | null;
-    if (!Array.isArray(raw) || raw.length !== PADS) return KITS[0].pads;
-    const pads = raw.map((pad, index) =>
-      isInstrumentKind(pad?.kind) && Number.isFinite(pad.offset)
-        ? { kind: pad.kind, offset: Math.round(clamp(pad.offset!, -PITCH_RANGE, PITCH_RANGE)) }
-        : KITS[0].pads[index],
-    );
-    return KITS.find((kit) => JSON.stringify(kit.pads) === JSON.stringify(pads))?.pads ?? pads;
+    return coercePads(JSON.parse(window.localStorage.getItem(PADS_KEY) ?? 'null')) ?? KITS[0].pads;
   } catch {
     return KITS[0].pads;
   }

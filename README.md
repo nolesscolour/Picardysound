@@ -34,6 +34,8 @@ npm test          # unit tests (Vitest)
 
 **Headphone cue.** Hear your edits before the room does, using two outputs or a DJ splitter cable. Drop swaps them in on the next bar. Two outputs need Safari 18.4+, or desktop Chrome, Edge or Firefox.
 
+**Files.** Tools, then Download loop, saves one `.picardy` file with your tiles, layers, pads and recordings. Import loop opens it on any device. Only files made by Picardysound open; edited or damaged ones are refused. Importing never replaces your own recordings, and Undo brings your last loop back.
+
 Everything saves on your device. **Share loop** copies a link with the tiles, layers, sounds and tuning. Pads and volume stay with you.
 
 ## Keyboard shortcuts

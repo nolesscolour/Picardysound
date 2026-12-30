@@ -132,6 +132,41 @@ export function editRecording(kind: RecKind, patch: Partial<Omit<Recording, 'kin
   else listeners.forEach((listener) => listener());
 }
 
+const sameSound = (a: Recording, b: Recording): boolean => {
+  if (a.rate !== b.rate || a.data.length !== b.data.length) return false;
+  if ((['start', 'end', 'tone', 'fade', 'grit', 'reverse', 'note', 'cents'] as const).some((key) => a[key] !== b[key])) return false;
+  // One side has been through a file, which rounds to 16 bits.
+  return a.data.every((value, index) => Math.abs(value - b.data[index]) < 1 / 16384);
+};
+
+/** A place for each imported sound, never on top of one of yours. Tells you how many are free if they don't all fit. */
+export function findSlots(items: Recording[]): { slots: Map<InstrumentKind, RecKind>; fresh: Recording[]; free: number } {
+  const places = new Map<InstrumentKind, RecKind>();
+  const open = REC_KINDS.filter((kind) => !getRecording(kind));
+  const free = open.length;
+  const fresh: Recording[] = [];
+  for (const item of items) {
+    // Opening the same file twice shouldn't fill the slots with copies.
+    const known = listRecordings().find((kind) => sameSound(getRecording(kind)!, item));
+    const kind = known ?? open.shift();
+    if (kind) places.set(item.kind, kind);
+    if (!known) fresh.push(kind ? { ...item, kind } : item);
+  }
+  return { slots: places, fresh, free };
+}
+
+/** Put imported sounds in the slots `findSlots` gave them. False if the browser won't keep them. */
+export async function addImported(items: Recording[]): Promise<boolean> {
+  if (items.length === 0) return true;
+  items.forEach((item) => {
+    slots.set(item.kind, item);
+    nameRecording(item.kind, item);
+  });
+  changed();
+  const kept = await Promise.all(items.map((item) => saveRecording(item.kind)));
+  return kept.every(Boolean);
+}
+
 export async function deleteRecording(kind: RecKind): Promise<void> {
   slots.delete(kind);
   nameRecording(kind, null);

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { MidiApi } from '../hooks/useMidi';
-import { CircleHelp, Ear, EarOff, Eraser, Headphones, House, KeyboardMusic, Maximize, Minimize, Redo2, RefreshCw, Share2, Undo2, X } from 'lucide-react';
+import { CircleHelp, Download, Ear, EarOff, Eraser, FolderOpen, Headphones, House, KeyboardMusic, Maximize, Minimize, Redo2, RefreshCw, Share2, Undo2, X } from 'lucide-react';
 
 const MIDI_TEXT: Record<MidiApi['state'], string> = {
   unsupported: 'Safari can’t use one. Chrome, Edge and Firefox on a computer can',
@@ -22,6 +22,8 @@ interface ToolsDrawerProps {
   onRedo: () => void;
   onHoverToggle: () => void;
   onShare: () => void;
+  onDownload: () => void;
+  onImport: () => void;
   onOpenCue: () => void;
   onOpenGuide: () => void;
   /** The page being edited decides what Clear clears. */
@@ -38,6 +40,8 @@ export function ToolsDrawer({
   midi,
   updateReady,
   onHome,
+  onDownload,
+  onImport,
   canUndo,
   canRedo,
   hoverSound,
@@ -152,6 +156,26 @@ export function ToolsDrawer({
           <span className="toolText">
             <strong>Share loop</strong>
             <small>Copy a link with your tiles, layers and tuning</small>
+          </span>
+        </button>
+
+        <button type="button" className="toolLine" onClick={onDownload}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <Download size={17} />
+          </span>
+          <span className="toolText">
+            <strong>Download loop</strong>
+            <small>One file with your layers, pads and recordings</small>
+          </span>
+        </button>
+
+        <button type="button" className="toolLine" onClick={onImport}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <FolderOpen size={17} />
+          </span>
+          <span className="toolText">
+            <strong>Import loop</strong>
+            <small>Opens files downloaded from Picardysound</small>
           </span>
         </button>
 

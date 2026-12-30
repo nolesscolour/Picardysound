@@ -89,6 +89,7 @@ No linter is configured. `npm run build` is the type-check gate.
 - Touch: tiles, lanes and pads use `touch-action: none`, because nothing needs to scroll. Where a tray does scroll (short phones), swipe the names, and hold a tile to tune it.
 - Accessibility: native buttons, `aria-pressed` states, roving tab index on tiles, visible `:focus-visible` rings, labelled range inputs with `aria-valuetext`, live regions for tuning/toasts, focus-trapped dialogs with focus restore. Shortcuts: `Space` play/pause (ignored when a focused button handles it via `:focus-visible`), arrows/Home/End/Enter on tiles, Shift/Alt-click selects without toggling, Cmd/Ctrl+Z undo, Shift+Cmd/Ctrl+Z or Ctrl+Y redo, `M` master mute, `H` panel, `Q`–`P` effects, `Z`–`B` loops, pad keys on the Pads page, `?` guide, Esc closes dialogs/drawer/picker. Global shortcuts are disabled while guide/drawer/picker is open.
 
+- Text selection, the long-press callout and double-tap zoom are off for the whole app (set on `body`). Long presses are part of playing.
 - `F` toggles browser full screen.
 
 ## Persistence, PWA, metadata

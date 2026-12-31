@@ -218,6 +218,10 @@ function wasInside(): boolean {
   }
 }
 
+/** Marks the history entry made by going in. */
+const INSIDE_STEP = 'picardy-inside';
+const isInsideStep = () => window.history.state === INSIDE_STEP;
+
 const UNTOUCHED = patternKey(createDefaultPattern());
 
 function firstActiveCell(pattern: PatternSnapshot): Cell {
@@ -373,7 +377,7 @@ export default function App() {
     if (bootHandledRef.current) return;
     bootHandledRef.current = true;
     if (boot.stripHash && window.location.hash) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
     }
     if (boot.notice) notify(boot.notice);
   }, [boot, notify]);
@@ -1298,8 +1302,13 @@ export default function App() {
     notify('New beat. Your sounds, tempo and layers stay.');
   };
 
-  /** In to the instrument, or back out to the home page. */
+  /** In to the instrument, or back out to the home page. Going in is a step in the browser's history, so its back gesture leads home. */
   const goInside = (inside: boolean) => {
+    if (inside && !isInsideStep()) window.history.pushState(INSIDE_STEP, '');
+    if (!inside && isInsideStep()) window.history.back();
+    else showInside(inside);
+  };
+  const showInside = useEvent((inside: boolean) => {
     if (!inside) {
       stopRecording();
       endLooping();
@@ -1317,7 +1326,22 @@ export default function App() {
     } catch {
       // Private mode: the home page just shows more often.
     }
-  };
+  });
+  useEffect(() => {
+    // The home page showing on the inside step would send its own Back key out of the app.
+    if (boot.shared || !wasInside()) window.history.replaceState(null, '');
+    const onStep = () => showInside(isInsideStep());
+    // A link opened over a running app only changes the address, so it has to be read again.
+    const onAddress = () => {
+      if (shareTokenFromHash(window.location.hash)) window.location.reload();
+    };
+    window.addEventListener('popstate', onStep);
+    window.addEventListener('hashchange', onAddress);
+    return () => {
+      window.removeEventListener('popstate', onStep);
+      window.removeEventListener('hashchange', onAddress);
+    };
+  }, [boot.shared, showInside]);
 
   const handleClear = () => {
     endGesture();
@@ -1526,7 +1550,7 @@ export default function App() {
             : 'Link copied. Your recordings stay on this device, so the link uses built-in sounds for them.',
         );
       } else {
-        window.history.replaceState(null, '', `#p=${token}`);
+        window.history.replaceState(window.history.state, '', `#p=${token}`);
         notify('The link is in the address bar. Copy it from there.');
       }
     } catch {
@@ -1771,6 +1795,25 @@ export default function App() {
       onToggleMute: () => handleToggleRowMute(index),
     };
   };
+  /** Messages take over the screen in the dock, so they never cover something to press. Over a dialog they float instead. */
+  const message = toast && (
+    <div className={`toast ${dialogOpen ? 'is-floating' : ''}`} role="status" aria-live="polite" key={toast.id}>
+      <span>{toast.text}</span>
+      {/* A message that offers Undo has the key for it: on a phone there is little room for one elsewhere. */}
+      {/\bUndo\b/.test(toast.text) && canUndo && !dialogOpen && (
+        <button
+          type="button"
+          className="key"
+          onClick={() => {
+            setToast(null);
+            handleUndo();
+          }}
+        >
+          Undo
+        </button>
+      )}
+    </div>
+  );
   const pickerContent = pickerProps();
 
   return (
@@ -1796,6 +1839,7 @@ export default function App() {
           }}
         />
       )}
+      {dialogOpen && message}
       <div className={`console ${levelMode ? 'is-levels' : ''}`} hidden={home}>
         <header className="topBar">
           <h1 className="wordmark">
@@ -1812,7 +1856,7 @@ export default function App() {
             ))}
           </nav>
           <div className="tools" role="group" aria-label="Tools">
-            <button type="button" className="key is-quiet wideOnly" onClick={handleUndo} disabled={!canUndo} aria-label="Undo" title="Undo">
+            <button type="button" className="key is-quiet" onClick={handleUndo} disabled={!canUndo} aria-label="Undo" title="Undo">
               <Undo2 size={17} aria-hidden="true" />
             </button>
             <button type="button" className="key is-quiet wideOnly" onClick={handleRedo} disabled={!canRedo} aria-label="Redo" title="Redo">
@@ -2083,15 +2127,18 @@ export default function App() {
                 </button>
               )}
             </div>
-            <LoopScreen
-              pattern={pattern}
-              live={cue.live}
-              heads={heads}
-              muted={muted}
-              soloing={solo !== null}
-              open={masterOpen}
-              onToggle={toggleMaster}
-            />
+            <div className="screenWrap">
+              <LoopScreen
+                pattern={pattern}
+                live={cue.live}
+                heads={heads}
+                muted={muted}
+                soloing={solo !== null}
+                open={masterOpen}
+                onToggle={toggleMaster}
+              />
+              {!dialogOpen && message}
+            </div>
             <div className="panelTabs" role="group" aria-label="Controls">
               <button type="button" className="key hasText" aria-expanded={panel === 'sound'} onClick={() => showPanel(panel === 'sound' ? null : 'sound')}>
                 Sound
@@ -2193,12 +2240,6 @@ export default function App() {
           if (file) void handleImport(file);
         }}
       />
-
-      {toast && (
-        <div className="toast" role="status" aria-live="polite" key={toast.id}>
-          {toast.text}
-        </div>
-      )}
     </>
   );
 }

@@ -62,7 +62,7 @@ export function ToolsDrawer({
   onFullscreen,
   onClose,
 }: ToolsDrawerProps) {
-  const drawerRef = useRef<HTMLElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -117,7 +117,7 @@ export function ToolsDrawer({
           if (event.target === event.currentTarget) onClose();
         }}
       />
-      <aside className="toolsDrawer" role="dialog" aria-modal="true" aria-labelledby="tools-title" ref={drawerRef}>
+      <div className="toolsDrawer" role="dialog" aria-modal="true" aria-labelledby="tools-title" ref={drawerRef}>
         <div className="drawerTop">
           <div>
             <h2 id="tools-title">Tools</h2>
@@ -283,7 +283,7 @@ export function ToolsDrawer({
         </div>
 
         <p className="drawerFoot">Your loop and pads save on this device by themselves. Version {__BUILD__}.</p>
-      </aside>
+      </div>
     </div>
   );
 }

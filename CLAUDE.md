@@ -156,11 +156,18 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## Touch
 
+- The page itself never moves: `html` and `body` are fixed with `overscroll-behavior: none`, and `lockPage` in `lib/touch.ts` cancels any drag that isn't over something that scrolls. That is what stops pull-to-refresh. Give every new scrolling box `overscroll-behavior: contain`.
+- Each tile answers for half the gap around it (`.tile::before`). Keep that at half, or a lit tile steals its neighbour's taps.
 - `lockZoom` in `lib/touch.ts` stops pinch, double tap and trackpad zoom, and puts the page back if it still happens. Text in inputs and selects must be at least 16px on touch screens, or Safari zooms in on focus and stays there.
 - `lib/touch.ts` also gives every finger working buttons. Browsers only click for the first finger, and drop some taps that follow a drag. Surfaces that handle their own pointers go in `PLAYED`.
 - Track gestures per `pointerId`. One shared ref lets a second finger cancel the first.
 - `beginGesture`/`releaseGesture` count fingers; everything while any finger is down is one undo. `endGesture` saves at once, so call it before single edits.
 - Leave real clicks alone where possible: the microphone and output pickers need one.
+
+## Messages and history
+
+- `notify` messages show on the dock's screen (`.screenWrap`), where they cover nothing. Over a dialog, drawer or the home page they float (`is-floating`). A message with the word Undo in it gets an Undo key, so only write that word when Undo really does it.
+- Going in from the home page pushes one history step (`INSIDE_STEP`), so Back leads home instead of out of the app. A share link opened over a running app only fires `hashchange`, which reloads.
 
 ## Audio arming rules
 

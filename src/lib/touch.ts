@@ -46,12 +46,53 @@ function lockZoom(): void {
   });
 }
 
+/** Whether something under the finger has further to go in the direction it is moving. */
+function canScroll(from: EventTarget | null, sideways: boolean): boolean {
+  for (let node = from as Element | null; node && node !== document.body; node = node.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(node);
+    const style = sideways ? overflowX : overflowY;
+    if (style !== 'auto' && style !== 'scroll') continue;
+    if (sideways ? node.scrollWidth > node.clientWidth + 1 : node.scrollHeight > node.clientHeight + 1) return true;
+  }
+  return false;
+}
+
+/**
+ * The page can't be pulled, so it can't be refreshed by accident in the middle of a loop. Styles say so too,
+ * but Safari only listens to them on things that scroll. A drag is judged once, by its first move:
+ * after that a browser has already decided whether it is scrolling.
+ */
+function lockPage(): void {
+  let start: { x: number; y: number } | null = null;
+  let scrolling: boolean | null = null;
+  document.addEventListener(
+    'touchstart',
+    (event) => {
+      const [touch] = event.touches;
+      start = { x: touch.clientX, y: touch.clientY };
+      scrolling = null;
+    },
+    { capture: true, passive: true },
+  );
+  document.addEventListener(
+    'touchmove',
+    (event) => {
+      const [touch] = event.touches;
+      if (!start || !touch) return;
+      scrolling ??= canScroll(event.target, Math.abs(touch.clientX - start.x) > Math.abs(touch.clientY - start.y));
+      if (!scrolling && event.cancelable) event.preventDefault();
+    },
+    { capture: true, passive: false },
+  );
+}
+
 /**
  * Makes the page behave like an instrument under several fingers: no zoom, and
  * buttons that answer to a second finger while the first is holding something.
  */
 export function installTouchRules(): void {
   lockZoom();
+  lockPage();
 
   // Browsers only turn the first finger into clicks, and drop some of those when a tap follows
   // a drag closely. A clean press on a button always counts here, exactly once.

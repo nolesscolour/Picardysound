@@ -43,7 +43,17 @@ html {
   background: var(--bg);
 }
 
+/* The app fills the window and nothing about the page itself moves. Without this a drag down pulls the page and reloads it. */
+html,
 body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  position: fixed;
+  inset: 0;
   margin: 0;
   min-width: 320px;
   color: var(--text);
@@ -201,7 +211,7 @@ kbd {
 
 .key:disabled,
 .key.is-bone:disabled {
-  color: #6d6c68;
+  color: #85837c;
   background: var(--key);
   box-shadow: var(--key-edge);
 }
@@ -622,7 +632,7 @@ kbd {
 
 /* A struck-out name is a page you can't hear. */
 .pageTabs .is-muted {
-  color: #77756f;
+  color: #8a8881;
   text-decoration: line-through;
   text-decoration-thickness: 1.5px;
 }
@@ -733,7 +743,7 @@ kbd {
 }
 
 .stepHeader .beatGroup > span {
-  color: #6f6e69;
+  color: #85837c;
   font-size: 11px;
   line-height: 1;
   text-align: center;
@@ -805,21 +815,21 @@ kbd {
 }
 
 .rowMute {
-  width: 30px;
-  color: #77756f;
+  width: 36px;
+  color: #8a8881;
 }
 
 .rowMute[aria-pressed='true'] {
   align-self: center;
   height: 24px;
-  margin-inline: 4px;
+  margin-inline: 6px;
   width: 24px;
   color: var(--ink);
   background: var(--bone);
 }
 
 .is-row-muted .rowName {
-  color: #77756f;
+  color: #8a8881;
 }
 
 .is-row-muted .rowPick::before {
@@ -845,7 +855,7 @@ kbd {
   place-items: center;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  position: relative;
   border-radius: 2px;
   background: var(--off);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -857,6 +867,13 @@ kbd {
 
 .beatGroup:nth-child(odd) .tile {
   background: var(--off-alt);
+}
+
+/* A finger that lands between two tiles still gets the nearer one. Half the gap each, so they never overlap. */
+.tile::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
 }
 
 .tile[data-now],
@@ -940,7 +957,7 @@ kbd {
 
 .is-tall .stepHeader,
 .is-tall .tileRow {
-  grid-template-rows: 30px minmax(0, 1fr);
+  grid-template-rows: 38px minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -1224,7 +1241,7 @@ kbd {
 }
 
 .laneMenu button:disabled {
-  color: #6d6c68;
+  color: #85837c;
 }
 
 .laneMenu button.is-danger {
@@ -1253,7 +1270,7 @@ kbd {
   position: relative;
   height: 16px;
   overflow: hidden;
-  color: #6f6e69;
+  color: #85837c;
   font-size: 11px;
   line-height: 1;
 }
@@ -1510,6 +1527,7 @@ kbd {
   gap: 14px;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 
@@ -1925,7 +1943,7 @@ kbd {
 }
 
 .holdKey:disabled {
-  color: #6d6c68;
+  color: #85837c;
 }
 
 .holdKey kbd {
@@ -1935,7 +1953,7 @@ kbd {
   min-width: 0;
   height: auto;
   padding: 0;
-  color: #77756f;
+  color: #8a8881;
   background: none;
   box-shadow: none;
   font-size: 10px;
@@ -1995,6 +2013,7 @@ kbd {
   width: min(360px, 100vw);
   padding: 14px;
   overflow: auto;
+  overscroll-behavior: contain;
   animation: slide 0.16s ease-out;
 }
 
@@ -2149,6 +2168,7 @@ kbd {
   min-height: 0;
   padding: 0 4px 4px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .instGroupLabel {
@@ -2222,15 +2242,18 @@ kbd {
   place-items: center;
   padding: 12px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .modal {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   width: min(760px, 100%);
   max-height: calc(100dvh - 24px);
   padding: 22px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .howGrid {
@@ -2285,6 +2308,7 @@ kbd {
   max-height: calc(100dvh - 16px);
   padding: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--radius);
 }
@@ -2360,22 +2384,54 @@ kbd {
   gap: 4px;
 }
 
+.screenWrap {
+  position: relative;
+  min-width: 0;
+}
+
+/* Grows upwards if it needs more than the screen's height. */
 .toast {
-  position: fixed;
-  /* Above the dock, and never in the way of a finger. */
-  /* Up here it never covers the keys or the pads you are playing. */
-  top: calc(68px + env(safe-area-inset-top));
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 100%;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--bone-key);
+  box-shadow: inset 0 1px 0 #fff, var(--glow-rest);
+  font-weight: 500;
+  line-height: 1.25;
   pointer-events: none;
+}
+
+.toast .key {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  color: var(--text);
+  pointer-events: auto;
+}
+
+.toast.is-floating {
+  position: fixed;
+  top: calc(68px + env(safe-area-inset-top));
+  right: auto;
+  bottom: auto;
   left: 50%;
   z-index: 70;
   width: max-content;
   max-width: calc(100vw - 24px);
+  min-height: 0;
   padding: 13px 18px;
   transform: translateX(-50%);
-  color: var(--ink);
-  background: var(--bone-key);
   box-shadow: inset 0 1px 0 #fff, 0 10px 28px #000;
-  font-weight: 500;
 }
 
 /* ------------------------------ keyboard ------------------------------ */
@@ -2548,7 +2604,7 @@ kbd {
   width: 42px;
   padding-bottom: 7px;
   border-radius: var(--radius);
-  color: #77756f;
+  color: #8a8881;
   background: linear-gradient(transparent calc(50% - 1px), #3a3b3f 0 calc(50% + 1px), transparent 0), var(--well);
   box-shadow: var(--recess);
   font-size: 11px;
@@ -2808,6 +2864,15 @@ kbd {
   gap: 4px;
 }
 
+.masterGroup header > button {
+  flex: none;
+}
+
+.masterGroup,
+.masterGroup header {
+  min-width: 0;
+}
+
 .masterGroup header {
   display: flex;
   align-items: center;
@@ -2816,6 +2881,7 @@ kbd {
 }
 
 .masterGroup header p {
+  min-width: 0;
   overflow: hidden;
   color: var(--dim);
   text-overflow: ellipsis;
@@ -2867,7 +2933,7 @@ kbd {
 }
 
 .masterRow.is-silent .masterName {
-  color: #77756f;
+  color: #8a8881;
 }
 
 .masterMap {
@@ -2955,6 +3021,7 @@ kbd {
   gap: 4px;
   padding: 0 12px 10px;
   overflow-x: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 
@@ -3015,7 +3082,7 @@ kbd {
 }
 
 .instRecord:disabled {
-  color: #6d6c68;
+  color: #85837c;
 }
 
 @media (hover: hover) {
@@ -3621,6 +3688,10 @@ kbd {
   .padSets .segment button {
     padding-inline: 4px;
   }
+
+  .padActions .pageMute span {
+    display: none;
+  }
 }
 
 @media (max-width: 720px) and (min-height: 561px), (max-width: 599px) {
@@ -3647,9 +3718,12 @@ kbd {
     padding-block: 8px;
   }
 
-  .dockBar .screen {
+  .screenWrap {
     grid-column: 1 / -1;
     grid-row: 1;
+  }
+
+  .dockBar .screen {
     height: 42px;
   }
 
@@ -3918,11 +3992,11 @@ kbd {
   }
 
   .beatBar .key {
-    height: 32px;
+    height: 34px;
   }
 
   .beatBar .segment button {
-    height: 26px;
+    height: 30px;
   }
 
   .master {
@@ -4030,6 +4104,7 @@ kbd {
 @media (max-height: 480px) and (max-width: 599px) {
   .is-tall {
     overflow: auto;
+    overscroll-behavior: contain;
   }
 
   .is-tall .boardGrid {
@@ -4132,9 +4207,9 @@ kbd {
     display: none;
   }
 
-  .laneExtras .keysKey {
-    color: var(--ink);
-    background: var(--bone-key);
+  /* The way to the keyboard, marked out. It only fills in once the keys are open. */
+  .laneExtras .keysKey[aria-pressed='false'] {
+    box-shadow: inset 0 0 0 1.5px var(--bone), 0 0 0 1px #0c0c0d;
   }
 
   .loopKey {
@@ -4180,7 +4255,7 @@ kbd {
   }
 
   .pianoSound {
-    max-width: 98px;
+    max-width: clamp(74px, calc(100vw - 266px), 210px);
   }
 
   .pianoSound svg {
@@ -4278,8 +4353,7 @@ kbd {
   }
 
   .toast {
-    width: calc(100vw - 24px);
-    padding: 10px 14px;
+    padding-left: 10px;
     font-size: 13px;
   }
 }
@@ -4287,5 +4361,58 @@ kbd {
 @media (max-width: 599px) and (max-height: 620px) {
   .keysMapRow {
     display: none;
+  }
+}
+
+/* An iPad on its side with the panel open: everything around the tiles gives up a little, so they stay big enough to hit. */
+@media (min-width: 861px) and (min-height: 561px) and (max-height: 760px) {
+  .console:has(.panel) .beatBar .key,
+  .console:has(.panel) .barKeys button {
+    height: 34px;
+  }
+
+  .console:has(.panel) .panelTop {
+    height: 38px;
+  }
+
+  .console:has(.panel) .fxTarget button {
+    height: 30px;
+  }
+
+  .console:has(.panel) .dockBar {
+    padding-block: 7px;
+  }
+
+  .console:has(.panel) .topBar {
+    height: 52px;
+  }
+}
+
+/* The smallest phones: every key on the Pads page stays on it. */
+@media (max-width: 380px) {
+  .padSets,
+  .padActions {
+    gap: 4px;
+  }
+
+  .padSets .segment button {
+    padding-inline: 2px;
+    font-size: 12px;
+  }
+
+  .padActions .key {
+    width: 36px;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .padActions .key:first-child {
+    width: 56px;
+  }
+
+  .masterToggle.is-wide {
+    width: 56px;
+    min-width: 0;
+    padding: 0;
   }
 }

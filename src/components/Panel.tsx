@@ -321,7 +321,7 @@ export function FxPanel({ perform, isPlaying, showKeys, canLoop }: FxPanelProps)
           onChange={(value) => perform.setFilter(Math.abs(value) < 5 ? 0 : value)}
         />
       </section>
-      <section aria-label="Effects">
+      <section aria-label="Effect keys">
         <div className="holdGrid is-fx">
           {HOLD_FX.map(({ id, label }, index) => (
             <HoldKey

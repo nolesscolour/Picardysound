@@ -2,21 +2,56 @@
 const PLAYED = '[data-tile], .pad, .holdKey, .held, .noteKey, .panelHandle';
 
 /**
- * Makes the page behave like an instrument under several fingers: no pinch zoom, and
+ * The page never zooms. Safari ignores the viewport tag, so each way in is shut separately:
+ * its own gesture events, the second finger as it lands and as it moves, and a trackpad pinch.
+ * Styles do the rest: `touch-action` on everything, and 16px text in fields, because
+ * Safari zooms in on anything smaller when it is tapped.
+ */
+function lockZoom(): void {
+  const early = { capture: true, passive: false } as const;
+  const block = (event: Event) => {
+    if (event.cancelable) event.preventDefault();
+  };
+  for (const name of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(name, block, early);
+  const several = (event: TouchEvent) => {
+    if (event.touches.length > 1) block(event);
+  };
+  // Stopping the second finger as it lands matters most: once a scroll is under way, its moves can't be stopped.
+  document.addEventListener('touchstart', several, early);
+  document.addEventListener('touchmove', several, early);
+  window.addEventListener(
+    'wheel',
+    (event) => {
+      // A trackpad pinch arrives as a wheel with Ctrl held. Layers and Piano use it to zoom their own timeline.
+      if (event.ctrlKey) block(event);
+    },
+    early,
+  );
+
+  // If a browser zooms in spite of all that, put it back. Writing the tag again makes Safari apply its limits.
+  const view = window.visualViewport;
+  const tag = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (!view || !tag) return;
+  const { content } = tag;
+  let timer = 0;
+  view.addEventListener('resize', () => {
+    window.clearTimeout(timer);
+    if (view.scale <= 1.01) return;
+    timer = window.setTimeout(() => {
+      tag.content = `${content}, minimum-scale=1.0`;
+      window.setTimeout(() => {
+        tag.content = content;
+      }, 60);
+    }, 120);
+  });
+}
+
+/**
+ * Makes the page behave like an instrument under several fingers: no zoom, and
  * buttons that answer to a second finger while the first is holding something.
  */
 export function installTouchRules(): void {
-  const block = (event: Event) => event.preventDefault();
-  // Safari zooms on its own gesture events and ignores the viewport tag.
-  document.addEventListener('gesturestart', block, { passive: false });
-  document.addEventListener('gesturechange', block, { passive: false });
-  document.addEventListener(
-    'touchmove',
-    (event) => {
-      if (event.touches.length > 1 && event.cancelable) event.preventDefault();
-    },
-    { passive: false },
-  );
+  lockZoom();
 
   // Browsers only turn the first finger into clicks, and drop some of those when a tap follows
   // a drag closely. A clean press on a button always counts here, exactly once.

@@ -63,6 +63,21 @@ select {
   color: inherit;
 }
 
+/* Nothing on the page may be pinched or double-tapped into a zoom. Parts that are played or scrolled narrow this further. */
+* {
+  touch-action: pan-x pan-y;
+}
+
+/* Safari zooms the whole page in on a field with smaller text, and leaves it there. */
+@media (pointer: coarse) {
+  input,
+  select,
+  .choice select,
+  .nameField input {
+    font-size: 16px;
+  }
+}
+
 button {
   padding: 0;
   border: 0;

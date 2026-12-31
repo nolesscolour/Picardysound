@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { REC_KINDS } from '../data/instruments';
-import { LoopFileError, decodeLoopFile, describeFileProblem, encodeLoopFile, loopFileName, moveSounds, recordingsIn, toPcm, type LoopFile } from './loopFile';
+import { FILE_VERSION, LoopFileError, decodeLoopFile, describeFileProblem, encodeLoopFile, loopFileName, moveSounds, recordingsIn, toPcm, type LoopFile } from './loopFile';
 import { KITS } from './pads';
 import { addRecording, deleteRecording, findSlots, getRecording, type Recording } from './recordings';
-import { createDefaultPattern } from './state';
+import { BPM_MAX, createDefaultPattern } from './state';
+import oldFile from './fixtures/loop-file-v3.txt?raw';
 
 const sound = (seed: number, length = 4000) => Float32Array.from({ length }, (_, i) => 0.7 * Math.sin(i * (0.05 + seed / 100)));
 
@@ -102,9 +103,15 @@ describe('loop files', () => {
 
   it('says when a file comes from a later version', async () => {
     const file = await encodeLoopFile(loop());
-    file[7] = 4;
+    file[7] = FILE_VERSION + 1;
     expect(await problemWith(file)).toBe('newer');
     expect(describeFileProblem(new LoopFileError('newer'))).toContain('newer');
+  });
+
+  it('opens files from before repeats and slides', async () => {
+    // Made by version 3 itself.
+    const old = Uint8Array.from(atob(oldFile.trim()), (letter) => letter.charCodeAt(0));
+    expect((await decodeLoopFile(old)).pattern).toMatchObject({"bpm": 97, "lanes": [{"kind": "pad", "pitch": -3, "muted": false, "level": 130, "notes": [{"start": 0.5, "length": 7.25, "offset": 12}, {"start": 16, "length": 16, "offset": -5, "level": 60}]}], "piano": {"kind": "bells", "muted": true, "level": 80, "notes": [{"start": 0, "length": 4, "offset": -24}, {"start": 1.25, "length": 6, "offset": 7}, {"start": 1.25, "length": 6, "offset": 24, "level": 50}]}});
   });
 
   it('opens files from before volumes existed', async () => {
@@ -134,7 +141,7 @@ describe('loop files', () => {
     // Names a recording it doesn't bring.
     expect(await problemWith(await forge({ pattern: loop().pattern, pads, recordings: [] }))).toBe('damaged');
     const wild = await decodeLoopFile(await forge({ pattern: { ...pattern, bpm: 9999 }, pads, recordings: [] }));
-    expect(wild.pattern.bpm).toBe(128);
+    expect(wild.pattern.bpm).toBe(BPM_MAX);
   });
 
   it('names files so they sort by date', () => {

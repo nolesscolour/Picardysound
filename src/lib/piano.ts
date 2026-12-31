@@ -1,11 +1,11 @@
 import { snapToScale, stepInScale, type ScaleId } from '../audio/harmony';
 import { clamp } from '../audio/theory';
 import { STEPS, getInstrument, isInstrumentKind, type InstrumentKind } from '../data/instruments';
-import { SHORTEST, addNote, homePitch, levelNote, moveNote, resizeLane, toFine, type HeldNote, type Lane } from './lanes';
+import { SHORTEST, addNote, coerceMarks, coerceSpan, homePitch, levelNote, markNote, marksOf, moveNote, resizeLane, spanOf, toFine, type HeldNote, type Lane } from './lanes';
 import { coerceLevel, levelOf, withLevel } from './level';
 
-/** Two octaves either side of a sound's own note. */
-export const PIANO_RANGE = 24;
+/** Three octaves either side of a sound's own note. */
+export const PIANO_RANGE = 36;
 
 /**
  * The piano roll: one sound, any number of notes at once. A note's `offset` is the tuning of the
@@ -17,6 +17,8 @@ export interface Piano {
   muted: boolean;
   /** Percent. Missing means 100. */
   level?: number;
+  /** Steps after which it starts again. Missing means it is as long as the loop. */
+  span?: number;
   notes: HeldNote[];
 }
 
@@ -112,7 +114,12 @@ export function shiftPiano(piano: Piano, kind: InstrumentKind, shift: number): P
 }
 
 const place = (piano: Piano, note: HeldNote, offset: number, loop = Infinity): Piano =>
-  withLine(piano, offset, (line) => levelNote(addNote(line, note.start, note.length, loop), note.start, levelOf(note)));
+  withLine(piano, offset, (line) => {
+    const added = addNote(line, note.start, note.length, loop);
+    if (added === line) return line;
+    const { glide, tied } = note;
+    return levelNote(markNote(added, note.start, { ...(glide ? { glide } : {}), ...(tied ? { tied } : {}) }), note.start, levelOf(note));
+  });
 
 /** Sounds sit on different notes. The tune stays in the same key, in the new sound's own register. */
 export function changePianoSound(piano: Piano, kind: InstrumentKind): Piano {
@@ -124,43 +131,48 @@ export function changePianoSound(piano: Piano, kind: InstrumentKind): Piano {
 }
 
 export function resizePiano(piano: Piano, from: number, to: number): Piano {
-  if (piano.notes.length === 0 || from === to) return piano;
-  return { ...piano, notes: sorted(resizeLane({ ...piano, pitch: 0 }, from, to).notes) };
+  if (from === to) return piano;
+  const { pitch: _pitch, ...next } = resizeLane({ ...piano, pitch: 0 }, from, to);
+  return { ...next, notes: sorted(next.notes) };
 }
 
 export function pianoKey(piano: Piano): string {
-  return `${piano.kind}${piano.muted ? 'm' : ''}v${levelOf(piano)}:${piano.notes.map((n) => `${n.start}+${n.length}@${n.offset}v${levelOf(n)}`).join()}`;
+  return `${piano.kind}${piano.muted ? 'm' : ''}s${piano.span ?? ''}v${levelOf(piano)}:${piano.notes.map((n) => `${n.start}+${n.length}@${n.offset}v${levelOf(n)}${marksOf(n)}`).join()}`;
 }
 
 export function coercePiano(raw: unknown, loop: number): Piano {
   const item = (raw && typeof raw === 'object' ? raw : {}) as Partial<Piano>;
-  let piano = withLevel<Piano>({ ...emptyPiano(isInstrumentKind(item.kind) ? item.kind : undefined), muted: item.muted === true }, coerceLevel(item.level));
+  const span = coerceSpan(item.span, loop);
+  const end = span ?? loop;
+  let piano = withLevel<Piano>({ ...(span ? { span } : {}), ...emptyPiano(isInstrumentKind(item.kind) ? item.kind : undefined), muted: item.muted === true }, coerceLevel(item.level));
   const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
   for (const note of Array.isArray(item.notes) ? (item.notes as (Partial<HeldNote> | null)[]) : []) {
     if (!note || !number(note.start) || !number(note.length) || !number(note.offset)) continue;
-    const start = clamp(toFine(note.start), 0, loop - SHORTEST) + 0;
-    const length = clamp(toFine(note.length), SHORTEST, loop);
-    piano = place(piano, { start, length, offset: 0, level: coerceLevel(note.level) }, clamp(Math.round(note.offset), -PIANO_RANGE, PIANO_RANGE) + 0, loop);
+    const start = clamp(toFine(note.start), 0, end - SHORTEST) + 0;
+    const length = clamp(toFine(note.length), SHORTEST, end);
+    piano = place(piano, { start, length, offset: 0, level: coerceLevel(note.level), ...coerceMarks(note) }, clamp(Math.round(note.offset), -PIANO_RANGE, PIANO_RANGE) + 0, end);
   }
   return piano;
 }
 
 /** Write a note that was held on the keys. `start` counts on from the start of playback and wraps with the loop. */
-export function recordPiano(piano: Piano, start: number, length: number, offset: number, loop: number): Piano {
+export function recordPiano(piano: Piano, start: number, length: number, offset: number, whole: number, glide = false): Piano {
+  const loop = spanOf(piano, whole);
   const from = Math.min(toFine(start % loop), loop - SHORTEST);
   const total = Math.max(SHORTEST, Math.min(toFine(length), loop));
   const first = Math.min(total, loop - from);
   // Playing over the same note again replaces what it covers.
-  const write = (current: Piano, at: number, span: number) =>
+  const write = (current: Piano, at: number, span: number, tied = false) =>
     withLine(current, offset, (line) => {
       const clear = line.notes.filter((note) => note.start >= at + span || note.start + note.length <= at);
       const cut = line.notes
         .filter((note) => note.start < at && note.start + note.length > at && at - note.start >= SHORTEST)
         .map((note) => ({ ...note, length: at - note.start }));
-      return addNote({ ...line, notes: sorted([...clear, ...cut]) }, at, span, loop);
+      const added = addNote({ ...line, notes: sorted([...clear, ...cut]) }, at, span, loop);
+      return tied ? markNote(added, at, { tied: true }) : glide ? markNote(added, at, { glide: true }) : added;
     });
   const written = write(piano, from, first);
-  return total - first >= SHORTEST ? write(written, 0, total - first) : written;
+  return total - first >= SHORTEST ? write(written, 0, total - first, true) : written;
 }
 
 /** Chord roots as scale notes above or below home. */
@@ -184,7 +196,8 @@ export function shufflePiano(current: Piano, bars: number, feel: Feel): Piano {
   const home = base + homePitch(current.kind, feel.key);
   const roots = pick(PROGRESSIONS);
   const [tune, answer] = [pick(TUNES), pick(TUNES)];
-  let piano: Piano = { ...current, notes: [] };
+  const { span: _span, ...sound } = current;
+  let piano: Piano = { ...sound, notes: [] };
   const write = (degree: number, lower: number, start: number, length: number, level: number) => {
     let offset = inKey(feel, current.kind, stepInScale(home, feel.key, feel.scale, degree) - base - lower);
     while (offset > PIANO_RANGE) offset -= 12;

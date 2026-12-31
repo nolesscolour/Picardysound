@@ -40,6 +40,8 @@ export interface SequencerApi {
   nearestStep: () => number | null;
   /** The same, between steps. */
   position: () => number | null;
+  /** Renumber the beat without a break, so that this moment is `at` steps into the loop. */
+  realign: (at: number) => void;
   /** Start from step 0 (restarts if already playing), after `countIn` steps with nothing but clicks. Returns true if playback started. */
   startFromTop: (countIn?: number) => Promise<boolean>;
   /** Resume from the paused step, or start from the top when stopped. */
@@ -315,10 +317,22 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     const heard = ctx.currentTime - engine.getSyncDelay() - (ctx.outputLatency || ctx.baseLatency || 0);
     return clockRef.current.step - (clockRef.current.time - heard) / stepDur;
   }, [engine]);
+  /** Renumber the beat without a break, so that this moment is `at` steps into the loop. Anything already sent to the speakers still sounds. */
+  const realign = useCallback((at: number) => {
+    const now = position();
+    if (now === null) return;
+    const shift = at - now;
+    const whole = Math.round(shift);
+    const stepDur = 60 / optionsRef.current.getLayers().live.bpm / 4;
+    // The beat only moves in time when the loop has to start off the old grid.
+    clockRef.current.step += whole;
+    clockRef.current.time -= (shift - whole) * stepDur;
+    queueRef.current = queueRef.current.map((event) => ({ ...event, step: event.step + whole, liveStep: event.liveStep + whole }));
+  }, [position]);
   const nearestStep = useCallback((): number | null => {
     const at = position();
     return at === null ? null : Math.round(at);
   }, [position]);
 
-  return { isPlaying, heads, nearestStep, position, startFromTop, resumeOrStart, toggle, pause, stop };
+  return { isPlaying, heads, nearestStep, position, realign, startFromTop, resumeOrStart, toggle, pause, stop };
 }

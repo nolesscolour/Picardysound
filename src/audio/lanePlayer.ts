@@ -11,7 +11,7 @@ const ALL_LAYERS = Array.from({ length: LANES }, (_, index) => index);
  * stop anywhere inside a step.
  */
 export class LanePlayer {
-  private voices = new Map<number, { key: string; gain: number; voice: HeldVoice }>();
+  private voices = new Map<number, { key: string; gain: number; voices: HeldVoice[] }>();
 
   constructor(
     private engine: AudioEngine,
@@ -28,24 +28,26 @@ export class LanePlayer {
 
   private hold(lane: number, note: SoundingLane | null, time: number): void {
     const current = this.voices.get(lane);
-    const key = note ? `${note.kind}:${note.offset}:${note.chord?.join() ?? ''}` : null;
+    const key = note ? `${note.kind}:${note.offset}:${note.chord?.join() ?? ''}:${note.extra?.map(({ offset }) => offset).join() ?? ''}` : null;
     const gain = note?.gain ?? 1;
     if (current && key === current.key && !note!.attack) {
-      if (gain !== current.gain) current.voice.level(gain, time);
+      if (gain !== current.gain) current.voices.forEach((voice) => voice.level(gain, time));
       current.gain = gain;
       return;
     }
     if (current) {
-      current.voice.stop(time);
+      current.voices.forEach((voice) => voice.stop(time));
       this.voices.delete(lane);
     }
     if (!note) return;
-    const voice = this.engine.startHeld(note.kind, note.offset, time, 0.85, this.bus, note.chord, gain);
-    if (voice) this.voices.set(lane, { key: key!, gain, voice });
+    const start = ({ offset, chord }: Pick<SoundingLane, 'offset' | 'chord'>, from?: number) =>
+      this.engine.startHeld(note.kind, offset, time, 0.85, this.bus, chord, gain, { from });
+    const voices = [start(note, note.from), ...(note.extra ?? []).map((part) => start(part))].filter((voice) => voice !== null);
+    if (voices.length > 0) this.voices.set(lane, { key: key!, gain, voices });
   }
 
   stopAll(): void {
-    this.voices.forEach(({ voice }) => voice.stop());
+    this.voices.forEach(({ voices }) => voices.forEach((voice) => voice.stop()));
     this.voices.clear();
   }
 }

@@ -15,6 +15,13 @@ export const FINE = 1 / 32;
 export const SHORTEST = 1 / 4;
 export const toFine = (steps: number) => Math.round(steps / FINE) * FINE;
 
+/** Furthest a note may sit from its layer's own pitch. Four octaves, enough for a full keyboard either side. */
+export const NOTE_RANGE = 48;
+/** Notes one block can hold besides its own. */
+export const CHORD_MAX = 6;
+/** Lengths a layer can repeat at. Each fits evenly into the longer ones, so layers never drift apart. */
+export const SPANS = [4, 8, 16, 32, 64] as const;
+
 export interface HeldNote {
   /** In steps, in multiples of `FINE`. It doesn't have to sit on the grid. */
   start: number;
@@ -24,6 +31,48 @@ export interface HeldNote {
   offset: number;
   /** Percent, on top of the lane's. Missing means 100. */
   level?: number;
+  /** More notes held with this one, in semitones from it. They move, stretch and retune together. */
+  chord?: number[];
+  /** Slides up or down into its pitch from the note before. */
+  glide?: true;
+  /** Carries on a note that ran over the end of the loop, so it isn't struck again. */
+  tied?: true;
+}
+
+/** Anything with notes that can repeat sooner than the whole loop. */
+interface Repeating {
+  /** Steps after which it starts again. Missing means it is as long as the loop. */
+  span?: number;
+  notes: HeldNote[];
+}
+
+export const spanOf = (item: Pick<Repeating, 'span'>, loop: number): number => Math.min(item.span ?? loop, loop);
+
+function withoutSpan<T extends Repeating>(item: T, notes: HeldNote[], span: number | undefined): T {
+  const { span: _span, ...rest } = item;
+  return { ...rest, ...(span ? { span } : {}), notes } as T;
+}
+
+/** Longer repeats what is there, shorter cuts the end off. */
+function fitNotes(notes: HeldNote[], from: number, to: number): HeldNote[] {
+  // A note that never stops stays one note.
+  const whole = notes.filter((note) => note.length === from && to > from).map((note) => ({ ...note, length: to }));
+  const others = notes.filter((note) => note.length !== from || to <= from);
+  return Array.from({ length: Math.ceil(to / from) }, (_, copy) => others.map((note) => ({ ...note, start: note.start + copy * from })))
+    .flat()
+    .filter((note) => note.start < to)
+    .map((note) => ({ ...note, length: Math.min(note.length, to - note.start) }))
+    .filter((note) => note.length >= SHORTEST)
+    .concat(whole);
+}
+
+/** Choose how soon it repeats. What you hear only changes where notes are cut off. */
+export function withSpan<T extends Repeating>(item: T, span: number, loop: number): T {
+  const from = spanOf(item, loop);
+  const to = Math.min(span, loop);
+  if (from === to) return item;
+  const notes = fitNotes(item.notes, from, to).sort((a, b) => a.start - b.start || a.offset - b.offset);
+  return withoutSpan(item, notes, to < loop ? to : undefined);
 }
 
 export interface Lane {
@@ -32,6 +81,8 @@ export interface Lane {
   muted: boolean;
   /** Percent. Missing means 100. */
   level?: number;
+  /** Steps after which the layer starts again. Missing means it is as long as the loop. */
+  span?: number;
   /** Sorted by start, never overlapping. A note is identified by where it starts. */
   notes: HeldNote[];
 }
@@ -153,6 +204,15 @@ export function tuneNote(lane: Lane, start: number, offset: number): Lane {
   return !note || note.offset === offset ? lane : replaceNote(lane, start, { ...note, offset });
 }
 
+/** Replace a note's chord, glide and tie. */
+export function markNote(lane: Lane, start: number, marks: Pick<HeldNote, 'chord' | 'glide' | 'tied'>): Lane {
+  const note = lane.notes.find((item) => item.start === start);
+  if (!note) return lane;
+  const { chord: _chord, glide: _glide, tied: _tied, ...rest } = note;
+  const next: HeldNote = { ...rest, ...marks };
+  return marksOf(next) === marksOf(note) ? lane : replaceNote(lane, start, next);
+}
+
 export function levelNote(lane: Lane, start: number, level: number): Lane {
   const note = lane.notes.find((item) => item.start === start);
   const next = note && withLevel(note, level);
@@ -161,17 +221,16 @@ export function levelNote(lane: Lane, start: number, level: number): Lane {
 
 /** Matches how tiles grow: new bars repeat what is there, fewer bars trim the end. */
 export function resizeLane(lane: Lane, from: number, to: number): Lane {
-  if (lane.notes.length === 0 || from === to) return lane;
-  const copies = Math.ceil(to / from);
-  const notes = Array.from({ length: copies }, (_, copy) =>
-    lane.notes.map((note) => ({ ...note, start: note.start + copy * from })),
-  )
-    .flat()
-    .filter((note) => note.start < to)
-    .map((note) => ({ ...note, length: Math.min(note.length, to - note.start) }))
-    .filter((note) => note.length >= SHORTEST);
-  return { ...lane, notes };
+  if (from === to) return lane;
+  const span = spanOf(lane, from);
+  // It already repeats sooner than the loop, so there is nothing to copy.
+  if (lane.span && span < to) return lane;
+  if (span === to) return withoutSpan(lane, lane.notes, undefined);
+  return lane.notes.length === 0 ? withoutSpan(lane, lane.notes, undefined) : withoutSpan(lane, fitNotes(lane.notes, span, to), undefined);
 }
+
+/** Extra marks on a note, as text, for telling two loops apart. */
+export const marksOf = (note: HeldNote) => `${note.chord ? `c${note.chord.join('.')}` : ''}${note.glide ? 'g' : ''}${note.tied ? 't' : ''}`;
 
 /** Length in words a beginner would use. */
 export function lengthLabel(steps: number): string {
@@ -182,8 +241,20 @@ export function lengthLabel(steps: number): string {
 
 export function lanesKey(lanes: Lane[]): string {
   return lanes
-    .map((lane) => `${lane.kind}${lane.pitch}${lane.muted ? 'm' : ''}v${levelOf(lane)}:${lane.notes.map((n) => `${n.start}+${n.length}@${n.offset}v${levelOf(n)}`).join()}`)
+    .map((lane) => `${lane.kind}${lane.pitch}${lane.muted ? 'm' : ''}s${lane.span ?? ''}v${levelOf(lane)}:${lane.notes.map((n) => `${n.start}+${n.length}@${n.offset}v${levelOf(n)}${marksOf(n)}`).join()}`)
     .join('|');
+}
+
+export function coerceSpan(value: unknown, loop: number): number | undefined {
+  return (SPANS as readonly unknown[]).includes(value) && (value as number) < loop ? (value as number) : undefined;
+}
+
+/** Chord, glide and tie, checked. */
+export function coerceMarks(note: Partial<HeldNote> | null): Pick<HeldNote, 'chord' | 'glide' | 'tied'> {
+  const chord = Array.isArray(note?.chord)
+    ? [...new Set(note.chord.filter((up): up is number => typeof up === 'number' && Number.isInteger(up) && up !== 0 && Math.abs(up) <= NOTE_RANGE))].slice(0, CHORD_MAX)
+    : [];
+  return { ...(chord.length > 0 ? { chord } : {}), ...(note?.glide === true ? { glide: true } : {}), ...(note?.tied === true ? { tied: true } : {}) };
 }
 
 export function coerceLanes(raw: unknown, loop: number): Lane[] {
@@ -194,17 +265,19 @@ export function coerceLanes(raw: unknown, loop: number): Lane[] {
     typeof value === 'number' && Number.isFinite(value) ? clamp(toFine(value), min, max) + 0 : null;
   const lanes = raw.slice(0, LANES).flatMap((item: Partial<Lane> | null): Lane[] => {
     if (!item || !isInstrumentKind(item.kind)) return [];
+    const own = coerceSpan(item.span, loop);
+    const end = own ?? loop;
     let lane: Lane = withLevel<Lane>(
-      { kind: item.kind, pitch: whole(item.pitch, -PITCH_RANGE, PITCH_RANGE) ?? 0, muted: item.muted === true, notes: [] },
+      { ...(own ? { span: own } : {}), kind: item.kind, pitch: whole(item.pitch, -PITCH_RANGE, PITCH_RANGE) ?? 0, muted: item.muted === true, notes: [] },
       coerceLevel(item.level),
     );
     for (const note of Array.isArray(item.notes) ? (item.notes as (Partial<HeldNote> | null)[]) : []) {
-      const start = fine(note?.start, 0, loop - SHORTEST);
-      const length = fine(note?.length, SHORTEST, loop);
+      const start = fine(note?.start, 0, end - SHORTEST);
+      const length = fine(note?.length, SHORTEST, end);
       if (start === null || length === null) continue;
-      const added = addNote(lane, start, length, loop);
+      const added = addNote(lane, start, length, end);
       if (added === lane) continue;
-      lane = levelNote(tuneNote(added, start, whole(note?.offset, -PITCH_RANGE, PITCH_RANGE) ?? 0), start, coerceLevel(note?.level));
+      lane = levelNote(markNote(tuneNote(added, start, whole(note?.offset, -NOTE_RANGE, NOTE_RANGE) ?? 0), start, coerceMarks(note)), start, coerceLevel(note?.level));
     }
     return [lane];
   });
@@ -234,16 +307,17 @@ export function shuffleLanes(current: Lane[], bars: number, feel: { key: number;
   const lanes = current.length > 0 ? current : chordSet(feel.key, feel.scale);
   // One bar only has room for two chords, so make sure they differ.
   const roots = pick(PROGRESSIONS.filter((chords) => bars > 1 || chords[0] !== chords[1]));
-  const loop = bars * STEPS;
+  const whole = bars * STEPS;
   const size = bars === 1 ? 8 : STEPS;
   return lanes.map((lane) => {
     const base = (getInstrument(lane.kind).baseMidi ?? 60) + lane.pitch;
     const isBass = lane.kind === 'bass' || lane.kind === 'acid';
-    const notes = Array.from({ length: loop / size }, (_, i) => ({
+    // Chords need the whole loop to go anywhere.
+    const notes = Array.from({ length: whole / size }, (_, i) => ({
       start: i * size,
       length: isBass ? pick([size - 4, size - 2, size]) : size,
       offset: clamp(stepInScale(base, feel.key, feel.scale, roots[i % 4]) - base, -PITCH_RANGE, PITCH_RANGE),
     }));
-    return { ...lane, notes };
+    return withoutSpan(lane, notes, undefined);
   });
 }

@@ -67,9 +67,9 @@ describe('the piano roll', () => {
   it('shows only notes in the key', () => {
     const feel = { key: 9, scale: 'minor' as const };
     const rows = pianoRows(feel, 'piano');
-    expect(rows.length).toBeLessThan(30);
+    expect(rows.length).toBeLessThan(45);
     expect(rows.every((offset) => inKey(feel, 'piano', offset) === offset)).toBe(true);
-    expect(pianoRows({ key: 9, scale: 'free' }, 'piano')).toHaveLength(49);
+    expect(pianoRows({ key: 9, scale: 'free' }, 'piano')).toHaveLength(73);
     // A note drawn before the scale was set sits on the row it is heard on.
     const off = Array.from({ length: 12 }, (_, i) => i).find((offset) => inKey(feel, 'piano', offset) !== offset)!;
     expect(rows[rowOf(rows, feel, 'piano', off)]).toBe(inKey(feel, 'piano', off));
@@ -88,7 +88,7 @@ describe('the piano roll', () => {
     piano = recordPiano(piano, 1.35, 2, 4, 16);
     expect(piano.notes.map((n) => n.offset)).toEqual([0, 4]);
     piano = recordPiano(piano, 30, 4, 7, 16);
-    expect(piano.notes.filter((n) => n.offset === 7)).toEqual([note(0, 2, 7), note(14, 2, 7)]);
+    expect(piano.notes.filter((n) => n.offset === 7)).toEqual([{ ...note(0, 2, 7), tied: true }, note(14, 2, 7)]);
     // Playing over a note replaces the part you covered.
     piano = recordPiano(roll(note(0, 8, 0)), 4, 2, 0, 16);
     expect(piano.notes).toEqual([note(0, 4, 0), note(4, 2, 0)]);
@@ -97,7 +97,7 @@ describe('the piano roll', () => {
   it('repairs damaged saves', () => {
     expect(coercePiano(undefined, 16)).toEqual(emptyPiano());
     const piano = coercePiano({ kind: 'nope', notes: [null, { start: 2, length: 99, offset: 99 }, { start: 3, length: 1, offset: 24 }, { start: 'x' }] }, 16);
-    expect(piano).toEqual({ ...emptyPiano(), notes: [note(2, 14, 24)] });
+    expect(piano).toEqual({ ...emptyPiano(), notes: [note(3, 1, 24), note(2, 14, 36)].sort((a, b) => a.start - b.start) });
   });
 
   it('shuffles into chords and a tune in the key', () => {

@@ -89,6 +89,8 @@ interface Ringing {
 const MAX_RINGING = 6;
 
 export const MAX_SYNC_MS = 400;
+/** How long a slide between two notes takes. */
+const GLIDE_SECONDS = 0.11;
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -180,6 +182,10 @@ export class AudioEngine {
   private pinkNoise!: AudioBuffer;
   /** While set, the voice being built sustains, and its sources are collected here instead of being timed out. */
   private holding: AudioScheduledSourceNode[] | null = null;
+  /** While set, collects the tuning of everything the voice being built plays, so it can slide and bend. */
+  private bendable: AudioParam[] | null = null;
+  /** What the bend strip adds to notes you are playing by hand, in cents. */
+  private bend: ConstantSourceNode | null = null;
   private samples = new Map<RecKind, Sample>();
   private ringing: Ringing[] = [];
   private driveCurve: Float32Array<ArrayBuffer> = makeDriveCurve(1.8);
@@ -556,7 +562,16 @@ export class AudioEngine {
    * Same voices as the tiles, but they sustain. Works while the room is muted,
    * so unmuting halfway through a long note brings it in.
    */
-  startHeld(kind: InstrumentKind, offset: number, when: number, velocity = 0.85, bus: Bus = 'live', chord?: number[], gain = 1): HeldVoice | null {
+  startHeld(
+    kind: InstrumentKind,
+    offset: number,
+    when: number,
+    velocity = 0.85,
+    bus: Bus = 'live',
+    chord?: number[],
+    gain = 1,
+    { from, byHand = false }: { from?: number; byHand?: boolean } = {},
+  ): HeldVoice | null {
     const track = (bus === 'live' ? this.live : this.cue)?.tracks.get(kind);
     if (!this.ctx || !track || (bus === 'cue' && !this.cueAudible)) return null;
     const ctx = this.ctx;
@@ -566,12 +581,25 @@ export class AudioEngine {
     out.gain.value = level;
     out.connect(track.input);
     const sources: AudioScheduledSourceNode[] = [];
+    const tunings: AudioParam[] = [];
     this.holding = sources;
+    this.bendable = tunings;
     try {
       this.build(getInstrument(kind), out, offset, start, 0.3, velocity, chord);
     } finally {
       this.holding = null;
+      this.bendable = null;
     }
+    if (from !== undefined && from !== offset) {
+      const slide = ctx.createConstantSource();
+      slide.offset.setValueAtTime((from - offset) * 100, start);
+      slide.offset.linearRampToValueAtTime(0, start + GLIDE_SECONDS);
+      tunings.forEach((param) => slide.connect(param));
+      slide.start(start);
+      slide.stop(start + GLIDE_SECONDS + 0.05);
+    }
+    const strip = byHand ? this.bendSource(ctx) : null;
+    tunings.forEach((param) => strip?.connect(param));
     const release = getInstrument(kind).sustainSteps >= 3 ? 0.12 : 0.04;
     let stopped = false;
     return {
@@ -587,8 +615,32 @@ export class AudioEngine {
         out.gain.setValueAtTime(level, end);
         out.gain.setTargetAtTime(0, end, release);
         sources.forEach((source) => source.stop(end + release * 7));
+        if (!strip) return;
+        window.setTimeout(() => {
+          tunings.forEach((param) => {
+            try {
+              strip.disconnect(param);
+            } catch {
+              // Already gone.
+            }
+          });
+        }, (end - ctx.currentTime + release * 8) * 1000);
       },
     };
+  }
+
+  private bendSource(ctx: AudioContext): ConstantSourceNode {
+    if (!this.bend) {
+      this.bend = ctx.createConstantSource();
+      this.bend.offset.value = 0;
+      this.bend.start();
+    }
+    return this.bend;
+  }
+
+  /** Bend the notes you are holding, in semitones. */
+  setBend(semitones: number): void {
+    if (this.ctx) this.bendSource(this.ctx).offset.setTargetAtTime(semitones * 100, this.ctx.currentTime, 0.012);
   }
 
   trigger(
@@ -729,6 +781,8 @@ export class AudioEngine {
     }
     const semitones = offset - (from.note === null ? 0 : from.cents / 100);
     source.playbackRate.value = 2 ** (semitones / 12);
+    // Not every Safari can bend a recording. It then simply doesn't slide.
+    if (source.detune) this.bendable?.push(source.detune);
     const amp = ctx.createGain();
     amp.gain.value = velocity;
     const frequency = toneFrequency(from.tone);
@@ -781,6 +835,7 @@ export class AudioEngine {
     osc.type = type;
     osc.frequency.value = frequency;
     osc.detune.value = detune;
+    this.bendable?.push(osc.detune);
     return osc;
   }
 

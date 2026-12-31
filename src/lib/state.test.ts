@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BPM_MAX,
   coerceAppState,
   countActiveTiles,
   countAllPitchEdits,
@@ -29,17 +30,19 @@ function toToken(bytes: number[]): string {
 }
 
 /** Row volumes, no tile volumes, then an empty piano roll. */
-const LEVELS = [...Array<number>(ROWS).fill(100), 0, 0, INSTRUMENTS.findIndex((inst) => inst.kind === 'piano'), 0, 100, 0, 0];
+const LEVELS = [...Array<number>(ROWS).fill(100), 0, 0, INSTRUMENTS.findIndex((inst) => inst.kind === 'piano'), 0, 100, 0, 0, 0];
 
 function baseShareBytes(): number[] {
   return [
     SHARE_VERSION,
     80,
+    0,
     50, // swing
     9, // key
     0, // scale
     0, // chord
     1, // bars
+    0, // page mutes
     ...Array<number>(ROWS).fill(12),
     ...Array<number>(ROWS * 2).fill(0),
     ...Array<number>(ROWS).fill(0),
@@ -130,11 +133,11 @@ describe('share codec', () => {
     const base = patternFromSteps([[0]], 100, { lanes });
     expect(decodeShare(encodeShare(base))).toEqual(base);
     const withNotes = (notes: number[][]) =>
-      toToken([...baseShareBytes().slice(0, shareHeaderBytes(1)), 0, 0, 13, 1, 0, 0, 12, 0, 100, notes.length, 0, ...notes.flatMap(([start, length, offset]) => [(start * 32) & 255, (start * 32) >> 8, (length * 32) & 255, (length * 32) >> 8, offset, 100]), ...LEVELS]);
-    expect(decodeShare(withNotes([[0, 4, 12]]))).not.toBeNull();
-    expect(decodeShare(withNotes([[0, 4, 12], [2, 4, 12]]))).toBeNull();
-    expect(decodeShare(withNotes([[12, 5, 12]]))).toBeNull();
-    expect(decodeShare(withNotes([[1, 0, 12]]))).toBeNull();
+      toToken([...baseShareBytes().slice(0, shareHeaderBytes(1)), 0, 0, 13, 1, 0, 0, 12, 0, 100, 0, notes.length, 0, ...notes.flatMap(([start, length, offset]) => [(start * 32) & 255, (start * 32) >> 8, (length * 32) & 255, (length * 32) >> 8, offset, 100, 0]), ...LEVELS]);
+    expect(decodeShare(withNotes([[0, 4, 64]]))).not.toBeNull();
+    expect(decodeShare(withNotes([[0, 4, 64], [2, 4, 64]]))).toBeNull();
+    expect(decodeShare(withNotes([[12, 5, 64]]))).toBeNull();
+    expect(decodeShare(withNotes([[1, 0, 64]]))).toBeNull();
   });
 
   it('carries volumes and notes that sit off the grid', () => {
@@ -148,7 +151,7 @@ describe('share codec', () => {
     expect(loud.cellLevel[0][36]).toBe(200);
     expect(decodeShare(encodeShare(loud))).toEqual(loud);
     const tooLoud = baseShareBytes();
-    tooLoud[tooLoud.length - 8] = 201;
+    tooLoud[tooLoud.length - 9] = 201;
     expect(decodeShare(toToken(tooLoud))).toBeNull();
   });
 
@@ -199,29 +202,52 @@ describe('share codec', () => {
     expect(decodeShare(encodeShare(zeroed))!.cellPitch).toEqual(base.cellPitch);
   });
 
+  it('opens links made before repeats, slides and page mutes', () => {
+    // Made by version 6 itself.
+    const old = decodeShare('BmEyCQEAAgwMDAwMDAwMDAwREREREBAQEERERERJTElMAQEBAUBAQECIiIiIBAQEBAEBAQGCgoKCAAECBAUGBwkPEAAAAAABAAsJAIICABAA6AAYZAACAAIHPGRkZGRkZGRkZGQAAAgBUAMAAACAAABkKADAADAyKADAAB9k');
+    expect(old).toMatchObject({"bpm": 97, "lanes": [{"kind": "pad", "pitch": -3, "muted": false, "level": 130, "notes": [{"start": 0.5, "length": 7.25, "offset": 12}, {"start": 16, "length": 16, "offset": -5, "level": 60}]}], "piano": {"kind": "bells", "muted": true, "level": 80, "notes": [{"start": 0, "length": 4, "offset": -24}, {"start": 1.25, "length": 6, "offset": 7}, {"start": 1.25, "length": 6, "offset": 24, "level": 50}]}});
+    expect(old).toMatchObject({ beatMuted: false, lanesMuted: false });
+  });
+
+  it('carries a fast tempo, repeats, chords, slides and page mutes', () => {
+    const base = withBars(createDefaultPattern(), 2);
+    const pattern: PatternSnapshot = {
+      ...base,
+      bpm: BPM_MAX,
+      beatMuted: true,
+      lanes: [
+        { kind: 'pad', pitch: 2, muted: false, span: 8, notes: [{ start: 0, length: 3, offset: -40, chord: [3, 7, -12] }, { start: 3, length: 5, offset: 41, glide: true }] },
+        { kind: 'bass', pitch: 0, muted: false, notes: [{ start: 0, length: 2, offset: 0, tied: true }] },
+      ],
+      piano: { kind: 'bells', muted: false, span: 16, notes: [{ start: 0, length: 16, offset: -36 }, { start: 2, length: 1.5, offset: 36, glide: true }] },
+    };
+    expect(decodeShare(encodeShare(pattern))).toEqual(pattern);
+    expect(coerceAppState(JSON.parse(JSON.stringify({ ...createDefaultState(), ...pattern })))).toMatchObject(pattern);
+  });
+
   it('rejects unknown voices, stray mute bits, bad overrides and wrong lengths', () => {
     const header = shareHeaderBytes(1);
     expect(baseShareBytes()).toHaveLength(header + 4 + LEVELS.length);
     expect(decodeShare(toToken([...baseShareBytes().slice(0, header), 0, 0, 13, 0, ...LEVELS]))).not.toBeNull();
 
     const badVoice = baseShareBytes();
-    badVoice[37] = INSTRUMENTS.length;
+    badVoice[39] = INSTRUMENTS.length;
     expect(decodeShare(toToken(badVoice))).toBeNull();
 
     const strayMute = baseShareBytes();
-    strayMute[48] = 4; // bit 10 does not belong to any of the 10 rows
+    strayMute[50] = 4; // bit 10 does not belong to any of the 10 rows
     expect(decodeShare(toToken(strayMute))).toBeNull();
 
     const badRow = baseShareBytes();
-    badRow[51] = ROWS;
+    badRow[53] = ROWS;
     expect(decodeShare(toToken(badRow))).toBeNull();
 
     const badStep = baseShareBytes();
-    badStep[52] = STEPS;
+    badStep[54] = STEPS;
     expect(decodeShare(toToken(badStep))).toBeNull();
 
     const badCount = baseShareBytes();
-    badCount[49] = ROWS * STEPS + 1;
+    badCount[51] = ROWS * STEPS + 1;
     expect(decodeShare(toToken(badCount))).toBeNull();
 
     const short = baseShareBytes().slice(0, header);
@@ -268,12 +294,12 @@ describe('share codec', () => {
 
 describe('pattern builders', () => {
   it('deduplicates steps, clamps tempo and accepts row options', () => {
-    const pattern = patternFromSteps([[0, 2, 2, 16, -1]], 250, {
+    const pattern = patternFromSteps([[0, 2, 2, 16, -1]], 999, {
       instruments: ['ohat', 'bogus' as never],
       muted: [true],
       rowPitch: [3],
     });
-    expect(pattern.bpm).toBe(128);
+    expect(pattern.bpm).toBe(BPM_MAX);
     expect(pattern.tiles[0].filter(Boolean)).toHaveLength(2);
     expect(pattern.tiles[0][0]).toBe(true);
     expect(pattern.tiles[0][2]).toBe(true);
@@ -289,7 +315,7 @@ describe('pattern builders', () => {
   it('shuffle tempo choices stay inside the playable range', () => {
     for (const bpm of SHUFFLE_TEMPOS) {
       expect(bpm).toBeGreaterThanOrEqual(50);
-      expect(bpm).toBeLessThanOrEqual(128);
+      expect(bpm).toBeLessThanOrEqual(BPM_MAX);
     }
   });
 });
@@ -305,7 +331,7 @@ describe('storage coercion', () => {
       cellPitch: state.cellPitch.map((row) => row.map(() => -99)),
     });
     expect(coerced).not.toBeNull();
-    expect(coerced!.bpm).toBe(128);
+    expect(coerced!.bpm).toBe(BPM_MAX);
     expect(coerced!.volume).toBe(1);
     expect(coerced!.rowPitch.every((value) => value === 12)).toBe(true);
     expect(coerced!.cellPitch[0][0]).toBe(-12);

@@ -1,6 +1,6 @@
 import { snapToScale, voiceStabChord } from '../audio/harmony';
 import { getInstrument, type InstrumentKind } from '../data/instruments';
-import { LANES, noteAt, type HeldNote, type Lane } from './lanes';
+import { LANES, noteAt, spanOf, type HeldNote, type Lane } from './lanes';
 import { LEVEL_REST, gainOf, levelOf } from './level';
 import { lineOf } from './piano';
 import { stepsIn, type PatternSnapshot } from './state';
@@ -52,6 +52,10 @@ export interface SoundingLane extends PlayedNote {
   kind: InstrumentKind;
   /** True where the note begins, unless it fills the loop and simply never stops. */
   attack: boolean;
+  /** The rest of a chord. */
+  extra?: PlayedNote[];
+  /** Tuning it slides from. */
+  from?: number;
 }
 
 /** From `at` (0 to 1 through the step) a layer holds `note`, or nothing. */
@@ -62,19 +66,30 @@ export interface LaneChange {
 
 /** What a layer does during one step: what it holds as the step begins, then every start and stop inside it. */
 export function laneChanges(pattern: PatternSnapshot, index: number, step: number, ignoreMute = false): LaneChange[] {
+  if (pattern.lanesMuted && !ignoreMute) return [{ at: 0, note: null }];
   return changesOf(pattern, pattern.lanes[index], step, ignoreMute);
 }
 
-function changesOf(pattern: PatternSnapshot, lane: Lane | undefined, step: number, ignoreMute: boolean): LaneChange[] {
+/** `melody` is every note a slide could come from, tuned as the sound itself is. */
+function changesOf(pattern: PatternSnapshot, lane: Lane | undefined, step: number, ignoreMute: boolean, melody?: HeldNote[]): LaneChange[] {
   if (!lane || (lane.muted && !ignoreMute)) return [{ at: 0, note: null }];
-  const loop = stepsIn(pattern);
+  const loop = spanOf(lane, stepsIn(pattern));
   const local = step % loop;
-  const sound = (note: HeldNote, attack: boolean): SoundingLane => ({
-    ...resolveKind(pattern, lane.kind, lane.pitch + note.offset),
-    gain: gainOf(levelOf(lane), levelOf(note)),
-    kind: lane.kind,
-    attack: attack && note.length < loop,
-  });
+  const heard = (offset: number) => resolveKind(pattern, lane.kind, offset);
+  const sound = (note: HeldNote, attack: boolean): SoundingLane => {
+    const base = heard(lane.pitch + note.offset);
+    const taken = new Set([base.offset]);
+    const extra = (note.chord ?? []).map((up) => heard(lane.pitch + note.offset + up)).filter(({ offset }) => !taken.has(offset) && taken.add(offset));
+    const before = note.glide ? noteBefore(melody ?? lane.notes, note.start) : null;
+    return {
+      ...base,
+      gain: gainOf(levelOf(lane), levelOf(note)),
+      kind: lane.kind,
+      attack: attack && note.length < loop && !note.tied,
+      ...(extra.length > 0 ? { extra } : {}),
+      ...(before ? { from: heard((melody ? 0 : lane.pitch) + before.offset).offset } : {}),
+    };
+  };
   const first = noteAt(lane, local);
   const changes: LaneChange[] = [{ at: 0, note: first && sound(first, first.start === local) }];
   for (const note of lane.notes) {
@@ -83,6 +98,11 @@ function changesOf(pattern: PatternSnapshot, lane: Lane | undefined, step: numbe
     if (end > local && end < local + 1) changes.push({ at: end - local, note: null });
   }
   return changes;
+}
+
+/** The note a slide starts from: the last one to begin earlier, or the final one when it opens the loop. */
+function noteBefore(notes: HeldNote[], start: number): HeldNote | null {
+  return notes.filter((note) => note.start < start).at(-1) ?? notes.filter((note) => note.start > start).at(-1) ?? null;
 }
 
 /** Held lines are numbered: layers first, then one for every pitch of the piano roll. */
@@ -96,14 +116,14 @@ export function heldLines(pattern: PatternSnapshot): number[] {
 
 export function lineChanges(pattern: PatternSnapshot, line: number, step: number, ignoreMute = false): LaneChange[] {
   if (line < LANES) return laneChanges(pattern, line, step, ignoreMute);
-  return changesOf(pattern, lineOf(pattern.piano, line - PIANO_LINE), step, ignoreMute);
+  return changesOf(pattern, lineOf(pattern.piano, line - PIANO_LINE), step, ignoreMute, pattern.piano.notes);
 }
 
 /** Note to play for a cell, or null when silent. `step` may run past the end; it wraps. */
 export function cellNote(pattern: PatternSnapshot, row: number, step: number, ignoreMute = false): PlayedNote | null {
   const local = step % stepsIn(pattern);
   if (!pattern.tiles[row][local]) return null;
-  if (pattern.rowMuted[row] && !ignoreMute) return null;
+  if ((pattern.rowMuted[row] || pattern.beatMuted) && !ignoreMute) return null;
   return resolveNote(pattern, row, local);
 }
 
@@ -129,10 +149,28 @@ export function swingDelay(step: number, stepDur: number, swing: number): number
 
 export function hasSound(pattern: PatternSnapshot): boolean {
   return (
-    pattern.tiles.some((cells, row) => !pattern.rowMuted[row] && cells.some(Boolean)) ||
-    pattern.lanes.some((lane) => !lane.muted && lane.notes.length > 0) ||
+    (!pattern.beatMuted && pattern.tiles.some((cells, row) => !pattern.rowMuted[row] && cells.some(Boolean))) ||
+    (!pattern.lanesMuted && pattern.lanes.some((lane) => !lane.muted && lane.notes.length > 0)) ||
     (!pattern.piano.muted && pattern.piano.notes.length > 0)
   );
+}
+
+/** What Master is soloing: a whole page, or one row or layer on it. */
+export type Solo = { page: 'beat' | 'layers' | 'piano'; index?: number };
+
+/** The loop with everything else muted. What is soloed plays even if it was muted. */
+export function withSolo(pattern: PatternSnapshot, solo: Solo | null): PatternSnapshot {
+  if (!solo) return pattern;
+  const { page, index } = solo;
+  const only = (on: boolean, i: number, muted: boolean) => !on || (index === undefined ? muted : i !== index);
+  return {
+    ...pattern,
+    beatMuted: false,
+    lanesMuted: false,
+    rowMuted: pattern.rowMuted.map((muted, row) => only(page === 'beat', row, muted)),
+    lanes: pattern.lanes.map((lane, i) => ({ ...lane, muted: only(page === 'layers', i, lane.muted) })),
+    piano: { ...pattern.piano, muted: page !== 'piano' },
+  };
 }
 
 export function layersHaveSound(layers: PlaybackLayers): boolean {

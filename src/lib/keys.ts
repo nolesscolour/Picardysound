@@ -1,6 +1,6 @@
 import { clamp } from '../audio/theory';
 import { PITCH_RANGE, getInstrument, noteFor, type InstrumentKind } from '../data/instruments';
-import { LANES, SHORTEST, addNote, freeSpan, homePitch, toFine, tuneNote, type Lane } from './lanes';
+import { CHORD_MAX, LANES, NOTE_RANGE, SHORTEST, addNote, freeSpan, homePitch, markNote, spanOf, stretchEnd, toFine, tuneNote, type HeldNote, type Lane } from './lanes';
 import { resolveKind, type Feel } from './layers';
 import { stepsIn, type PatternSnapshot } from './state';
 
@@ -48,53 +48,83 @@ const overlaps = (lane: Lane, start: number, length: number) =>
 
 /** Playing smoothly from one key to the next overlaps them a little, in steps. That is a melody, not a chord. */
 const SMOOTH = 0.75;
+/** Fingers never land at exactly the same moment. Notes this close together, in steps, are one chord. */
+const TOGETHER = 0.75;
 
-function place(lanes: Lane[], index: number, start: number, length: number, offset: number, loop: number): Lane[] {
-  const { kind } = lanes[index];
+/** Where a played note goes, and how it was played. */
+interface Played {
+  start: number;
+  length: number;
+  /** Tuning of the sound itself. */
+  offset: number;
+  glide?: boolean;
+  tied?: boolean;
+}
+
+const marks = ({ glide, tied }: Played): Pick<HeldNote, 'glide' | 'tied'> => (tied ? { tied: true } : glide ? { glide: true } : {});
+
+function place(lanes: Lane[], index: number, played: Played, loop: number): Lane[] {
+  const { start, length, offset } = played;
+  const { kind, span } = lanes[index];
+  const end = start + length;
+  const edit = (at: number, change: (lane: Lane) => Lane) => lanes.map((lane, i) => (i === at ? change(lane) : lane));
+
+  // Keys pressed together become one block, so a chord can be moved and stretched in one go.
+  const block = lanes[index].notes.find((note) => {
+    const shared = Math.min(end, note.start + note.length) - Math.max(start, note.start);
+    return Math.abs(note.start - start) < TOGETHER && shared > Math.min(length, note.length) / 2;
+  });
+  if (block) {
+    const up = offset - lanes[index].pitch - block.offset;
+    const chord = block.chord ?? [];
+    if (up === 0 || chord.includes(up)) {
+      // The same key again: it lasts as long as the longer press.
+      return edit(index, (lane) => stretchEnd(lane, block.start, Math.max(end, block.start + block.length), loop));
+    }
+    if (chord.length < CHORD_MAX && Math.abs(up) <= NOTE_RANGE) {
+      return edit(index, (lane) => {
+        const { glide, tied } = block;
+        const grown = markNote(lane, block.start, { chord: [...chord, up].sort((a, b) => a - b), ...(glide ? { glide } : {}), ...(tied ? { tied } : {}) });
+        return stretchEnd(grown, block.start, Math.max(end, block.start + block.length), loop);
+      });
+    }
+  }
+
   const last = lanes[index].notes.find((note) => note.start < start && note.start + note.length > start);
   if (last && last.start + last.length - start < SMOOTH && start - last.start >= SHORTEST && lanes[index].pitch + last.offset !== offset) {
-    const trimmed = lanes[index].notes.map((note) => (note === last ? { ...note, length: start - note.start } : note));
-    lanes = lanes.map((lane, i) => (i === index ? { ...lane, notes: trimmed } : lane));
+    lanes = edit(index, (lane) => ({ ...lane, notes: lane.notes.map((note) => (note === last ? { ...note, length: start - note.start } : note)) }));
   }
-  const order = [index, ...lanes.map((_, i) => i).filter((i) => i !== index && lanes[i].kind === kind && !lanes[i].muted)];
-  const reaches = order.filter((i) => Math.abs(offset - lanes[i].pitch) <= PITCH_RANGE);
+  const order = [index, ...lanes.map((_, i) => i).filter((i) => i !== index && lanes[i].kind === kind && lanes[i].span === span && !lanes[i].muted)];
+  const reaches = order.filter((i) => Math.abs(offset - lanes[i].pitch) <= NOTE_RANGE);
   // Playing over the same note again lengthens it instead of stacking a copy.
   for (const i of reaches) {
     const lane = lanes[i];
-    const same = lane.notes.find(
-      (note) => lane.pitch + note.offset === offset && note.start < start + length && note.start + note.length > start,
-    );
+    const same = lane.notes.find((note) => !note.chord && lane.pitch + note.offset === offset && note.start < end && note.start + note.length > start);
     if (!same) continue;
     const { from, to } = freeSpan(lane, same.start, loop, same.start);
-    const next = {
-      ...same,
-      start: Math.max(from, Math.min(same.start, start)),
-      length: 0,
-    };
-    next.length = Math.min(to, Math.max(same.start + same.length, start + length)) - next.start;
-    return lanes.map((item, k) => (k === i ? { ...lane, notes: lane.notes.map((note) => (note === same ? next : note)) } : item));
+    const at = Math.max(from, Math.min(same.start, start));
+    const next = { ...same, start: at, length: Math.min(to, Math.max(same.start + same.length, end)) - at };
+    return edit(i, () => ({ ...lane, notes: lane.notes.map((note) => (note === same ? next : note)) }));
   }
   const free = reaches.find((i) => !overlaps(lanes[i], start, length));
-  const write = (lane: Lane) => tuneNote(addNote(lane, start, length, loop), start, clamp(offset - lane.pitch, -PITCH_RANGE, PITCH_RANGE));
-  if (free !== undefined) return lanes.map((lane, i) => (i === free ? write(lane) : lane));
-  // Two notes at once need two lines, which is how a chord gets written.
-  const { pitch } = lanes[index];
-  const near = Math.abs(offset - pitch) <= PITCH_RANGE ? pitch : clamp(offset, -PITCH_RANGE, PITCH_RANGE);
-  if (lanes.length < LANES) return [...lanes, write({ kind, pitch: near, muted: false, notes: [] })];
-  const lane = lanes[index];
-  const kept = lane.notes.filter((note) => note.start >= start + length || note.start + note.length <= start);
-  return lanes.map((item, i) => (i === index ? write({ ...lane, notes: kept }) : item));
+  const write = (lane: Lane) => markNote(tuneNote(addNote(lane, start, length, loop), start, clamp(offset - lane.pitch, -NOTE_RANGE, NOTE_RANGE)), start, marks(played));
+  if (free !== undefined) return edit(free, write);
+  // A note held under others needs a line of its own.
+  if (lanes.length < LANES) return [...lanes, write({ ...(span ? { span } : {}), kind, pitch: lanes[index].pitch, muted: false, notes: [] })];
+  const kept = lanes[index].notes.filter((note) => note.start >= end || note.start + note.length <= start);
+  return edit(index, (lane) => write({ ...lane, notes: kept }));
 }
 
-/** Write a note that was held on the keys. `start` counts on from the start of playback and wraps with the loop. */
-export function recordHeld(pattern: PatternSnapshot, index: number, start: number, length: number, offset: number): PatternSnapshot {
-  if (!pattern.lanes[index]) return pattern;
-  const loop = stepsIn(pattern);
+/** Write a note that was held on the keys. `start` counts on from the start of playback and wraps with the layer. */
+export function recordHeld(pattern: PatternSnapshot, index: number, start: number, length: number, offset: number, glide?: true): PatternSnapshot {
+  const lane = pattern.lanes[index];
+  if (!lane) return pattern;
+  const loop = spanOf(lane, stepsIn(pattern));
   const from = Math.min(toFine(start % loop), loop - SHORTEST);
   const total = Math.max(SHORTEST, Math.min(toFine(length), loop));
   const first = Math.min(total, loop - from);
-  let lanes = place(pattern.lanes, index, from, first, offset, loop);
-  // Held across the end of the loop: the rest belongs at the top.
-  if (total - first >= SHORTEST) lanes = place(lanes, index, 0, total - first, offset, loop);
+  let lanes = place(pattern.lanes, index, { start: from, length: first, offset, glide }, loop);
+  // Held across the end: the rest belongs at the top, carrying on without being struck again.
+  if (total - first >= SHORTEST) lanes = place(lanes, index, { start: 0, length: total - first, offset, tied: true }, loop);
   return { ...pattern, lanes };
 }

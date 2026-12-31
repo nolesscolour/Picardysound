@@ -157,11 +157,11 @@ describe('keys', () => {
     }
   });
 
-  it('writes a chord across layers and wraps at the end of the loop', () => {
+  it('writes a chord as one block and wraps at the end of the loop', () => {
     let pattern = withLane('piano');
     pattern = recordHeld(pattern, 0, 4, 4, 0);
     pattern = recordHeld(pattern, 0, 4, 4, 4);
-    expect(pattern.lanes.map((lane) => lane.notes.length)).toEqual([1, 1]);
+    expect(pattern.lanes.map((lane) => lane.notes)).toEqual([[{ start: 4, length: 4, offset: 0, chord: [4] }]]);
     const wrapped = recordHeld(withLane('piano'), 0, 30, 4, 0);
     expect(wrapped.lanes[0].notes.map(({ start, length }) => [start, length])).toEqual(expect.arrayContaining([[14, 2], [0, 2]]));
   });

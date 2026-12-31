@@ -17,6 +17,7 @@ export function patternKey(pattern: PatternSnapshot): string {
     pattern.chord,
     pattern.rowInstruments.join(','),
     pattern.rowMuted.map((muted) => (muted ? '1' : '0')).join(''),
+    `${pattern.beatMuted ? 'b' : ''}${pattern.lanesMuted ? 'l' : ''}`,
     pattern.rowPitch.join(','),
     pattern.tiles.map((row) => row.map((cell) => (cell ? '1' : '0')).join('')).join('|'),
     pattern.cellPitch.map((row) => row.map((value) => (value === null ? 'x' : value)).join(',')).join('|'),

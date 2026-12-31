@@ -288,9 +288,12 @@ interface FxPanelProps {
   showKeys: boolean;
   /** Pads are played by hand, so there is no loop to repeat a moment of. */
   canLoop: boolean;
+  /** A drag is one undo. */
+  onStart: () => void;
+  onEnd: () => void;
 }
 
-export function FxPanel({ perform, isPlaying, showKeys, canLoop }: FxPanelProps) {
+export function FxPanel({ perform, isPlaying, showKeys, canLoop, onStart, onEnd }: FxPanelProps) {
   const { filter, latch } = perform;
   const filterText = filter === 0 ? 'Flat' : filter < 0 ? `Dark ${-filter}` : `Bright ${filter}`;
   return (
@@ -318,7 +321,10 @@ export function FxPanel({ perform, isPlaying, showKeys, canLoop }: FxPanelProps)
           min={-100}
           max={100}
           rest={0}
-          onChange={(value) => perform.setFilter(Math.abs(value) < 5 ? 0 : value)}
+          snap={5}
+          onChange={perform.setFilter}
+          onStart={onStart}
+          onEnd={onEnd}
         />
       </section>
       <section aria-label="Effect keys">
@@ -336,7 +342,7 @@ export function FxPanel({ perform, isPlaying, showKeys, canLoop }: FxPanelProps)
             </HoldKey>
           ))}
         </div>
-        <Slider label="Amount" valueText={`${perform.amount}%`} value={perform.amount} min={0} max={100} rest={60} onChange={perform.setAmount} />
+        <Slider label="Amount" valueText={`${perform.amount}%`} value={perform.amount} min={0} max={100} rest={60} onChange={perform.setAmount} onStart={onStart} onEnd={onEnd} />
       </section>
       <section className="fxSwitches" aria-label="Effect options">
         <button type="button" className="key hasText" aria-pressed={latch} onClick={perform.toggleLatch} title="Press once for on, again for off">

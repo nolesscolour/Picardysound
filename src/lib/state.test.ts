@@ -10,7 +10,7 @@ import {
   patternFromShuffle,
   patternFromSteps,
   shareTokenFromHash,
-  SHARE_VERSION,
+  NO_FX_VERSION,
   shareHeaderBytes,
   STORAGE_KEY,
   LEGACY_STORAGE_KEY,
@@ -33,7 +33,7 @@ const LEVELS = [...Array<number>(ROWS).fill(100), 0, 0, INSTRUMENTS.findIndex((i
 
 function baseShareBytes(): number[] {
   return [
-    SHARE_VERSION,
+    NO_FX_VERSION,
     80,
     0,
     50, // swing

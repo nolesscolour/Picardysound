@@ -11,6 +11,7 @@ import {
   type InstrumentKind,
 } from '../data/instruments';
 import { CHORD_MAX, FINE, LANES, NOTE_RANGE, SHORTEST, SPANS, addNote, coerceLanes, levelNote, markNote, resizeLane, tuneNote, type HeldNote, type Lane } from './lanes';
+import { FX_REST, coerceFx, isSent, readFx, writeFx, type LoopFx } from './loopFx';
 import { PIANO_RANGE, coercePiano, emptyPiano, resizePiano, withLine, type Piano } from './piano';
 import { LEVEL_MAX, LEVEL_REST, coerceLevel, levelOf, withLevel } from './level';
 
@@ -64,6 +65,8 @@ export interface PatternSnapshot {
   lanes: Lane[];
   /** One sound, any number of notes at once. */
   piano: Piano;
+  /** Effects that stay on, for each page and for everything. */
+  fx: LoopFx;
 }
 
 /** Settings older loops never had, chosen so they sound exactly as they did. */
@@ -119,6 +122,7 @@ export interface PatternOptions {
   lanes?: Lane[];
   lanesMuted?: boolean;
   piano?: Piano;
+  fx?: LoopFx;
 }
 
 export function patternFromSteps(stepsByRow: number[][], bpm: number, options: PatternOptions = {}): PatternSnapshot {
@@ -138,7 +142,7 @@ export function patternFromSteps(stepsByRow: number[][], bpm: number, options: P
   const rowLevel = Array.from({ length: ROWS }, (_, row) => options.rowLevel?.[row] ?? LEVEL_REST);
   const cellLevel = Array.from({ length: ROWS }, () => Array<number | null>(length).fill(null));
   const { swing, key, scale, chord } = options.feel ?? LEGACY_FEEL;
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: false, lanesMuted: options.lanesMuted ?? false, rowLevel, cellLevel, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [], piano: options.piano ?? emptyPiano() };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: false, lanesMuted: options.lanesMuted ?? false, rowLevel, cellLevel, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [], piano: options.piano ?? emptyPiano(), fx: options.fx ?? FX_REST };
 }
 
 export function createDefaultPattern(): PatternSnapshot {
@@ -153,7 +157,7 @@ export function createDefaultState(): AppState {
   };
 }
 
-/** Fresh tiles + tempo for a shuffle, keeping row voices, their volumes and held layers. */
+/** Fresh tiles + tempo for a shuffle, keeping row voices, their volumes, held layers and effects. */
 export function patternFromShuffle(base: PatternSnapshot, stepsByRow: number[][], bpm: number): PatternSnapshot {
   return patternFromSteps(stepsByRow, bpm, {
     instruments: base.rowInstruments,
@@ -164,6 +168,7 @@ export function patternFromShuffle(base: PatternSnapshot, stepsByRow: number[][]
     lanes: base.lanes,
     lanesMuted: base.lanesMuted,
     piano: base.piano,
+    fx: base.fx,
   });
 }
 
@@ -265,7 +270,7 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const scale = isScaleId(candidate.scale) ? candidate.scale : LEGACY_FEEL.scale;
   const chord = isChordMode(candidate.chord) ? candidate.chord : LEGACY_FEEL.chord;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: candidate.beatMuted === true, lanesMuted: candidate.lanesMuted === true, rowLevel, cellLevel, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length), piano: coercePiano(candidate.piano, length) };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: candidate.beatMuted === true, lanesMuted: candidate.lanesMuted === true, rowLevel, cellLevel, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length), piano: coercePiano(candidate.piano, length), fx: coerceFx(candidate.fx) };
 }
 
 export function coerceAppState(raw: unknown): AppState | null {
@@ -301,7 +306,9 @@ export function saveStoredState(state: AppState): void {
 /* Share links — compact binary payload encoded as base64url in #p=   */
 /* ------------------------------------------------------------------ */
 
-export const SHARE_VERSION = 7;
+export const SHARE_VERSION = 8;
+/** Version 7 had no effects. A loop without any is still sent as one, so apps that haven't updated can open it. */
+export const NO_FX_VERSION = 7;
 /**
  * Links made with any version since 2 must keep opening. Version 6 had one byte for the tempo, and no
  * page mutes, repeats, chords or slides. Its piano reached two octaves.
@@ -354,8 +361,9 @@ function instrumentIndex(kind: InstrumentKind): number {
 
 export function encodeShare(snapshot: PatternSnapshot): string {
   const length = stepsIn(snapshot);
+  const hasFx = isSent(snapshot.fx);
   const bytes: number[] = [
-    SHARE_VERSION,
+    hasFx ? SHARE_VERSION : NO_FX_VERSION,
     clampBpm(snapshot.bpm) & 0xff,
     clampBpm(snapshot.bpm) >> 8,
     clampSwing(snapshot.swing),
@@ -419,6 +427,7 @@ export function encodeShare(snapshot: PatternSnapshot): string {
   bytes.push(instrumentIndex(piano.kind), piano.muted ? 1 : 0, levelOf(piano), piano.span ?? 0);
   word(piano.notes.length);
   piano.notes.forEach(writeNote);
+  if (hasFx) bytes.push(...writeFx(snapshot.fx));
   return toBase64Url(new Uint8Array(bytes));
 }
 
@@ -572,9 +581,10 @@ export function decodeShare(token: string): PatternSnapshot | null {
       piano = added;
     }
   }
-  if (cursor !== bytes.length) return null;
+  const fx = version > NO_FX_VERSION ? readFx(next) : FX_REST;
+  if (!fx || cursor !== bytes.length) return null;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: Boolean(pageMutes & 1), lanesMuted: Boolean(pageMutes & 2), rowLevel, cellLevel, bpm, ...feel, lanes, piano };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: Boolean(pageMutes & 1), lanesMuted: Boolean(pageMutes & 2), rowLevel, cellLevel, bpm, ...feel, lanes, piano, fx };
 }
 
 export function shareTokenFromHash(hash: string): string | null {

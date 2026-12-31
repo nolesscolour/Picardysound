@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { lanesKey } from '../lib/lanes';
 import { pianoKey } from '../lib/piano';
+import { fxKey } from '../lib/loopFx';
 import type { PatternSnapshot } from '../lib/state';
 
 const MAX_HISTORY = 80;
@@ -25,7 +26,7 @@ export function patternKey(pattern: PatternSnapshot): string {
     pattern.cellLevel.map((row) => row.map((value) => value ?? '').join(',')).join('|'),
     lanesKey(pattern.lanes),
     pianoKey(pattern.piano),
-  ].join('~');
+  ].join('~') + fxKey(pattern.fx);
 }
 
 export interface HistoryApi {

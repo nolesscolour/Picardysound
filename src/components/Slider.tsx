@@ -9,6 +9,8 @@ interface SliderProps {
   max: number;
   /** Where the fill starts, and where a double press returns to. */
   rest?: number;
+  /** A drag this close to rest lands on it, and arrow keys move this far. */
+  snap?: number;
   /** Colour of the level. Only sounds have one. */
   accent?: string;
   onChange: (value: number) => void;
@@ -22,7 +24,7 @@ interface SliderProps {
  * The whole bar is the handle. Pressing it changes nothing; the value moves with the drag,
  * so a press in the wrong place can't throw a setting. A hidden range input covers keyboards.
  */
-export function Slider({ label, valueText, value, min, max, rest = min, accent, onChange, onNudge, onStart, onEnd }: SliderProps) {
+export function Slider({ label, valueText, value, min, max, rest = min, snap = 1, accent, onChange, onNudge, onStart, onEnd }: SliderProps) {
   const dragRef = useRef<{ id: number; x: number; from: number; moved: boolean; last: number } | null>(null);
   // The panel can close mid-drag. The edit still has to be let go of.
   const endRef = useRef(onEnd);
@@ -54,7 +56,8 @@ export function Slider({ label, valueText, value, min, max, rest = min, accent, 
       return;
     }
     const width = event.currentTarget.clientWidth;
-    const next = Math.max(min, Math.min(max, Math.round(drag.from + (dx / width) * (max - min))));
+    const raw = Math.max(min, Math.min(max, Math.round(drag.from + (dx / width) * (max - min))));
+    const next = Math.abs(raw - rest) < snap ? rest : raw;
     if (next === drag.last) return;
     drag.last = next;
     onChange(next);
@@ -84,6 +87,7 @@ export function Slider({ label, valueText, value, min, max, rest = min, accent, 
         type="range"
         min={min}
         max={max}
+        step={snap}
         value={value}
         aria-valuetext={valueText}
         onChange={(event) => onChange(Number(event.target.value))}

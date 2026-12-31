@@ -4,6 +4,7 @@ import { styleLoop } from '../data/styles';
 import { FINE, addNote, moveNote, newLane, removeNote, stretchEnd, stretchStart, tuneNote, type Lane } from './lanes';
 import { heldLines, lineChanges } from './layers';
 import { homeShow } from './homeLights';
+import { FX_REST, coerceFx } from './loopFx';
 import { LoopFileError, decodeLoopFile } from './loopFile';
 import { decodeShare, encodeShare, stepsIn, withBars, type PatternSnapshot } from './state';
 
@@ -52,7 +53,8 @@ describe('under stress', () => {
         const base = withBars(styleLoop(id), bars);
         INSTRUMENTS.forEach((_, index) => {
           if (index % ROWS !== 0) return;
-          const loop = { ...base, rowInstruments: base.rowInstruments.map((_kind, row) => INSTRUMENTS[(index + row) % INSTRUMENTS.length].kind) };
+          const fx = index % 20 === 0 ? FX_REST : coerceFx({ beat: { on: ['echo', 'chop'], filter: index - 50 }, piano: { on: ['grit'], amount: index }, master: { filter: 1 } });
+          const loop = { ...base, fx, rowInstruments: base.rowInstruments.map((_kind, row) => INSTRUMENTS[(index + row) % INSTRUMENTS.length].kind) };
           expect(decodeShare(encodeShare(loop))).toEqual(loop);
         });
       }
@@ -63,7 +65,7 @@ describe('under stress', () => {
     const { int } = dice(7);
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_%=& ';
     for (let turn = 0; turn < 1200; turn++) {
-      const token = [...encodeShare(styleLoop(GENRES[int(GENRES.length)].id))];
+      const token = [...encodeShare({ ...styleLoop(GENRES[int(GENRES.length)].id), fx: coerceFx({ layers: { on: ['pump'], amount: int(100) } }) })];
       for (let hits = 1 + int(4); hits > 0; hits--) token[int(token.length)] = letters[int(letters.length)];
       if (int(4) === 0) token.splice(int(token.length), int(40));
       const loop: PatternSnapshot | null = decodeShare(token.join(''));

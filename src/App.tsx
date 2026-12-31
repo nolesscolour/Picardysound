@@ -547,7 +547,20 @@ export default function App() {
   /** Effects follow the page you're on. Master, or Everything in the panel, puts them on the whole room. */
   const [fxAll, setFxAll] = useState(false);
   const fxScope: Scope = masterOpen || fxAll ? 'master' : page;
-  const effects = usePerform(isPlaying, (cue.live ?? pattern).bpm, fxScope);
+  const effects = usePerform({
+    isPlaying,
+    bpm: (cue.live ?? pattern).bpm,
+    scope: fxScope,
+    saved: pattern.fx,
+    save: (update, coalesce) =>
+      applyPattern(
+        (current) => {
+          const fx = update(current.fx);
+          return fx === current.fx ? current : { ...current, fx };
+        },
+        { coalesce },
+      ),
+  });
   const perform = effects.current;
   rollsRef.current = effects.rollsRef.current;
 
@@ -1314,7 +1327,7 @@ export default function App() {
       endLooping();
       releaseKeys();
       pads.releaseAll();
-      effects.clearAll();
+      effects.release();
       stopSequencer();
       setToolsOpen(false);
       setIsShared(false);
@@ -1401,7 +1414,7 @@ export default function App() {
     endLooping();
     stopRecording();
     endGesture();
-    effects.clearAll();
+    effects.release();
     applyPattern(next);
     setSolo(null);
     setNewOpen(false);
@@ -1450,9 +1463,11 @@ export default function App() {
   };
 
   const handleRevertToLive = () => {
-    if (!cue.live) return;
+    const { live } = cue;
+    if (!live) return;
     endGesture();
-    applyPattern(cue.live);
+    // Effects are already heard in the room, so they aren't part of what goes back.
+    applyPattern((current) => ({ ...live, fx: current.fx }));
     notify('Back to the live loop. Undo restores your edits.');
   };
 
@@ -2065,7 +2080,7 @@ export default function App() {
                   onGestureEnd={releaseGesture}
                 />
               ) : (
-                <FxPanel perform={perform} isPlaying={isPlaying} showKeys={hasKeyboard && page !== 'pads'} canLoop={fxScope !== 'pads'} />
+                <FxPanel perform={perform} isPlaying={isPlaying} showKeys={hasKeyboard && page !== 'pads'} canLoop={fxScope !== 'pads'} onStart={beginGesture} onEnd={releaseGesture} />
               )}
             </section>
           )}

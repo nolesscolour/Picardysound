@@ -56,7 +56,7 @@ const MOVES = [
   },
   {
     title: 'Add effects to one page',
-    body: 'Effects change the page you’re on, and stay on until you press them again. Echo on Layers leaves your drums dry, and Pump on Layers makes them duck to the beat. A small light on a page’s name means something is on.',
+    body: 'Effects change the page you’re on, and stay on until you press them again. Echo on Layers leaves your drums dry, and Pump on Layers makes them duck to the beat. A small light on a page’s name means something is on. They are saved with your loop, and go with it when you share.',
   },
   {
     title: 'Perform on everything',

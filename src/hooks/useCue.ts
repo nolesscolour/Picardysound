@@ -154,7 +154,8 @@ export function useCue({ draftRef, draft, soloTarget, onDropped, onLost }: CueOp
     setMode('off');
   }, [engine, setArmedBoth, updateLive]);
 
-  const isDirty = useMemo(() => live !== null && patternKey(live) !== patternKey(draft), [draft, live]);
+  // Effects go straight to the room, so they are never waiting to be dropped.
+  const isDirty = useMemo(() => live !== null && patternKey({ ...live, fx: draft.fx }) !== patternKey(draft), [draft, live]);
 
   return {
     mode,

@@ -59,6 +59,13 @@ interface FxStrip {
   timers: number[];
 }
 
+interface FxNow {
+  on: readonly HoldFx[];
+  filter: number;
+  amount: number;
+}
+const NO_FX: FxNow = { on: [], filter: 0, amount: 0.6 };
+
 /** Echoes and tails get this long to finish before unused effects are switched off. */
 const FX_RINGS_FOR = 9000;
 
@@ -235,7 +242,7 @@ export class AudioEngine {
   private pages = new Map<Zone, Strip>();
   private fxStrips = new Map<Scope, FxStrip>();
   private fxTempo = 106;
-  private fxAmounts = Object.fromEntries(SCOPES.map((scope) => [scope, 0.6])) as Record<Scope, number>;
+  private fxNow = Object.fromEntries(SCOPES.map((scope) => [scope, NO_FX])) as Record<Scope, FxNow>;
   private routing: CueRouting | null = null;
   private sinks: Sink[] = [];
   private routeNodes: AudioNode[] = [];
@@ -388,7 +395,7 @@ export class AudioEngine {
       strip.fx = strip.ins.map((_, index) => new RoomFx(ctx, this.whiteNoise, index === 0 ? () => this.hallFor(strip) : null));
       strip.through = strip.fx.map((fx) => {
         fx.setTempo(this.fxTempo);
-        fx.setAmount(this.fxAmounts[scope]);
+        fx.setAmount(this.fxNow[scope].amount);
         const node = ctx.createGain();
         node.gain.value = 0;
         node.connect(fx.input);
@@ -482,6 +489,8 @@ export class AudioEngine {
     this.live.gain.connect(this.analyser);
     this.live.delay.connect(ctx.destination);
 
+    SCOPES.forEach((scope) => this.applyFx(scope, NO_FX));
+
     this.applyGains(false);
     ctx.onstatechange = () => {
       const running = ctx.state === 'running';
@@ -518,25 +527,31 @@ export class AudioEngine {
     return running;
   }
 
-  /** The effects of one page, or of the whole room. `wake` builds a page's the first time they are needed. */
-  private fxOf(scope: Scope, wake: boolean): RoomFx[] {
-    if (wake) void this.unlock();
-    return (wake ? this.engage(scope) : this.fxStrips.get(scope))?.fx ?? [];
+  /**
+   * Everything one page, or the whole room, should have on. Filter runs from -1 to 1, amount from 0 to 1.
+   * A loop can arrive with effects before sound is allowed to start, so they wait here until it is.
+   */
+  setFx(scope: Scope, on: readonly HoldFx[], filter: number, amount: number): void {
+    const before = this.fxNow[scope];
+    this.fxNow[scope] = { on, filter, amount };
+    if (this.ctx) this.applyFx(scope, before);
   }
 
-  setHoldFx(scope: Scope, name: HoldFx, on: boolean): void {
-    this.fxOf(scope, on).forEach((fx) => fx.setHold(name, on));
-    if (!on) this.settle(scope);
-  }
-
-  setFilter(scope: Scope, amount: number): void {
-    this.fxOf(scope, amount !== 0).forEach((fx) => fx.setFilter(amount));
-    if (amount === 0) this.settle(scope);
-  }
-
-  setFxAmount(scope: Scope, amount: number): void {
-    this.fxAmounts[scope] = amount;
-    this.fxOf(scope, false).forEach((fx) => fx.setAmount(amount));
+  private applyFx(scope: Scope, before: FxNow): void {
+    const now = this.fxNow[scope];
+    const started = now.on.filter((name) => !before.on.includes(name));
+    const ended = before.on.filter((name) => !now.on.includes(name));
+    const filtered = now.filter !== before.filter;
+    if (started.length === 0 && ended.length === 0 && !filtered && now.amount === before.amount) return;
+    const needed = now.on.length > 0 || now.filter !== 0;
+    const fx = (needed ? this.engage(scope) : this.fxStrips.get(scope))?.fx ?? [];
+    fx.forEach((item) => {
+      item.setAmount(now.amount);
+      ended.forEach((name) => item.setHold(name, false));
+      started.forEach((name) => item.setHold(name, true));
+      if (filtered) item.setFilter(now.filter);
+    });
+    if (!needed) this.settle(scope);
   }
 
   private allFx(): RoomFx[] {

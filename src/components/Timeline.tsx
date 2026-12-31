@@ -1,9 +1,11 @@
-import { Magnet, Minus, Plus, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import { Magnet, Minus, Plus, Repeat, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
+import { useState, type CSSProperties } from 'react';
 import { STEPS } from '../data/instruments';
 import { CLOSEST, type Timeline } from '../hooks/useTimeline';
-import { SHORTEST, lengthLabel } from '../lib/lanes';
+import { SHORTEST, SPANS, lengthLabel } from '../lib/lanes';
+import { spanLabel } from '../lib/looper';
 import { LEVEL_MAX, LEVEL_REST } from '../lib/level';
+import { LaneMenu } from './LaneMenu';
 import { Slider } from './Slider';
 
 /** Beat numbers. Zoomed in, it is also the handle that slides along the loop. */
@@ -61,6 +63,35 @@ export function SnapAndZoom({ timeline, snapOn, onToggleSnap, around }: { timeli
   );
 }
 
+/** How soon this layer, or the piano, starts again. */
+export function RepeatKey({ span, onChange }: { span: number; onChange: (span: number) => void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [close] = useState(() => () => setAnchor(null));
+  return (
+    <>
+      <button
+        type="button"
+        className="key hasText repeatKey"
+        aria-haspopup="menu"
+        aria-label={`Repeats every ${spanLabel(span)}. Change`}
+        title={`Repeats every ${spanLabel(span)}`}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      >
+        <Repeat size={15} aria-hidden="true" />
+        <span>{spanLabel(span)}</span>
+      </button>
+      {anchor && (
+        <LaneMenu
+          name="Repeat"
+          anchor={anchor}
+          onClose={close}
+          items={SPANS.map((length) => ({ label: `Every ${spanLabel(length)}`, checked: length === span, onPick: () => onChange(length) }))}
+        />
+      )}
+    </>
+  );
+}
+
 interface NoteBarProps {
   /** Length of the chosen note, or null when none is. */
   length: number | null;
@@ -69,13 +100,16 @@ interface NoteBarProps {
   level: number;
   color: string;
   onLevel: (level: number) => void;
+  /** Whether it slides in from the note before. */
+  glide: boolean;
+  onGlide: () => void;
   onRemove: () => void;
   onGestureStart: () => void;
   onGestureEnd: () => void;
 }
 
 /** Length, volume and delete for the chosen note, or just the volume of everything when none is chosen. */
-export function NoteBar({ length, onStretch, volumeLabel, level, color, onLevel, onRemove, onGestureStart, onGestureEnd }: NoteBarProps) {
+export function NoteBar({ length, onStretch, volumeLabel, level, color, onLevel, glide, onGlide, onRemove, onGestureStart, onGestureEnd }: NoteBarProps) {
   return (
     <div className="noteBar">
       {length !== null && (
@@ -101,6 +135,13 @@ export function NoteBar({ length, onStretch, volumeLabel, level, color, onLevel,
         onStart={onGestureStart}
         onEnd={onGestureEnd}
       />
+      {length !== null && (
+        <button type="button" className="key slideKey" aria-pressed={glide} aria-label="Slide in from the note before" title="Slide in from the note before" onClick={onGlide}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M2 18h5c5 0 5-12 10-12h5" />
+          </svg>
+        </button>
+      )}
       {length !== null && (
         <button type="button" className="key" aria-label="Delete note" onClick={onRemove}>
           <Trash2 size={15} aria-hidden="true" />

@@ -8,17 +8,20 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Ellipsis, KeyboardMusic, Mic, Plus } from 'lucide-react';
-import { PITCH_RANGE, getInstrument, noteFor } from '../data/instruments';
+import { getInstrument, noteFor } from '../data/instruments';
 import type { HeadStore } from '../lib/heads';
 import {
   LANES,
+  NOTE_RANGE,
   SHORTEST,
   addNote,
   freeSpan,
   lengthLabel,
   levelNote,
+  markNote,
   moveNote,
   removeNote,
+  spanOf,
   stretchEnd,
   stretchStart,
   toFine,
@@ -35,7 +38,9 @@ import { stepsIn, type PatternSnapshot } from '../lib/state';
 import { useEvent } from '../hooks/useEvent';
 import { useFeel } from './Board';
 import { LaneMenu } from './LaneMenu';
-import { NoteBar, Ruler, SnapAndZoom, gridStyle } from './Timeline';
+import { PageMute } from './PageMute';
+import { NoteBar, RepeatKey, Ruler, SnapAndZoom, gridStyle } from './Timeline';
+import { spanLabel } from '../lib/looper';
 
 export interface LaneSelection {
   lane: number;
@@ -64,12 +69,16 @@ interface LanesViewProps {
   onAdd: (anchor: HTMLElement) => void;
   /** Record something with the microphone onto a new layer. */
   onRecordSound: () => void;
+  pageMuted: boolean;
+  onTogglePageMute: () => void;
   keysOpen: boolean;
   onToggleKeys: () => void;
   onDuplicate: (lane: number) => void;
   onDelete: (lane: number) => void;
   onOpenPicker: (lane: number, anchor: HTMLElement) => void;
   onToggleMute: (lane: number) => void;
+  /** Choose how soon a layer starts again. */
+  onRepeat: (lane: number, span: number) => void;
   /** Hold a sound while the pointer is down. Silent while the loop is playing, which already plays it. */
   onAudition: (finger: number, lane: number, note: Pick<HeldNote, 'offset' | 'level'> | null) => void;
 }
@@ -78,10 +87,19 @@ const heardName = (feel: Feel, lane: Lane, offset: number) =>
   noteFor(getInstrument(lane.kind), resolveKind(feel, lane.kind, lane.pitch + offset).offset);
 
 export function nextNoteOffset(feel: Feel, lane: Lane, offset: number, direction: 1 | -1): number | null {
-  return nextHeard((value) => resolveKind(feel, lane.kind, lane.pitch + value).offset, offset, direction, PITCH_RANGE);
+  return nextHeard((value) => resolveKind(feel, lane.kind, lane.pitch + value).offset, offset, direction, NOTE_RANGE);
 }
 
+/** Every note in a chord, lowest first. */
+const chordName = (feel: Feel, lane: Lane, note: HeldNote) =>
+  [0, ...(note.chord ?? [])].sort((a, b) => a - b).map((up) => heardName(feel, lane, note.offset + up)).join(' ');
+
+/** Where each repeat of something `own` steps long begins, after the first. */
+export const repeats = (own: number, loop: number): number[] => Array.from({ length: loop / own - 1 }, (_, i) => (i + 1) * own);
+
 interface LaneRowProps {
+  /** Steps in the whole loop. */
+  loop: number;
   index: number;
   lane: Lane;
   view: View;
@@ -100,6 +118,7 @@ interface LaneRowProps {
 }
 
 const LaneRow = memo(function LaneRow({
+  loop,
   index,
   lane,
   view,
@@ -117,6 +136,8 @@ const LaneRow = memo(function LaneRow({
 }: LaneRowProps) {
   const inst = getInstrument(lane.kind);
   const isCurrent = selected >= -1;
+  const own = spanOf(lane, loop);
+  const place = (start: number, length: number) => ({ left: `${((start - view.from) / view.visible) * 100}%`, width: `${(length / view.visible) * 100}%` });
   return (
     <div
       className={`laneRow ${isCurrent ? 'is-current' : ''} ${lane.muted ? 'is-row-muted' : ''}`}
@@ -157,7 +178,7 @@ const LaneRow = memo(function LaneRow({
       </div>
       <div className="laneTrack" data-lane={index} onPointerDown={(event) => onTrackDown(event, index)}>
         {lane.notes.map((note) => {
-          const name = heardName(feel, lane, note.offset);
+          const name = chordName(feel, lane, note);
           const level = levelOf(note);
           const showLevel = levelMode || level !== LEVEL_REST;
           return (
@@ -165,10 +186,11 @@ const LaneRow = memo(function LaneRow({
               type="button"
               // Keyed by order, so a note keeps its element (and focus) while it is dragged.
               key={lane.notes.indexOf(note)}
-              className={`held ${selected === note.start ? 'is-selected' : ''} ${showLevel ? 'has-level' : ''}`}
+              className={`held ${selected === note.start ? 'is-selected' : ''} ${showLevel ? 'has-level' : ''} ${note.glide ? 'is-glide' : ''} ${note.tied ? 'is-tied' : ''}`}
+              data-note={note.start}
               data-start={note.start}
               data-end={note.start + note.length}
-              style={{ left: `${((note.start - view.from) / view.visible) * 100}%`, width: `${(note.length / view.visible) * 100}%`, '--level': level / LEVEL_MAX } as CSSProperties}
+              style={{ ...place(note.start, note.length), '--level': level / LEVEL_MAX } as CSSProperties}
               aria-pressed={selected === note.start}
               aria-label={`${inst.name}, ${name}, from step ${Number((note.start + 1).toFixed(2))}, ${lengthLabel(note.length)} long${level !== LEVEL_REST ? `, volume ${level}%` : ''}`}
               onKeyDown={(event) => onNoteKey(event, index, note)}
@@ -180,6 +202,20 @@ const LaneRow = memo(function LaneRow({
             </button>
           );
         })}
+        {own < loop && <span className="repeatEdge" style={{ left: `${((own - view.from) / view.visible) * 100}%` }} aria-hidden="true">{spanLabel(own)}</span>}
+        {repeats(own, loop).map((at) =>
+          lane.notes.map((note) => (
+            <span
+              key={`${at}-${note.start}`}
+              className="held is-copy"
+              aria-hidden="true"
+              data-note={note.start}
+              data-start={at + note.start}
+              data-end={at + note.start + note.length}
+              style={place(at + note.start, note.length)}
+            />
+          )),
+        )}
       </div>
     </div>
   );
@@ -201,12 +237,15 @@ export function LanesView({
   onSelect,
   onAdd,
   onRecordSound,
+  pageMuted,
+  onTogglePageMute,
   keysOpen,
   onToggleKeys,
   onDuplicate,
   onDelete,
   onOpenPicker,
   onToggleMute,
+  onRepeat,
   onAudition,
 }: LanesViewProps) {
   const loop = stepsIn(pattern);
@@ -245,13 +284,16 @@ export function LanesView({
     if (event.pointerType === 'touch') (event.target as Element).releasePointerCapture?.(pointerId);
     const box = track.getBoundingClientRect();
     const stepWidth = box.width / visible;
-    const stepAt = (x: number) => from + (x - box.left) / stepWidth;
     const lane = pattern.lanes[index];
+    const own = spanOf(lane, loop);
+    // Every repeat is the same notes, so you can work on whichever one is under your finger.
+    const repeat = Math.max(0, Math.floor((from + (startX - box.left) / stepWidth) / own)) * own;
+    const stepAt = (x: number) => from + (x - box.left) / stepWidth - repeat;
     const touch = event.pointerType === 'touch';
     const pressed = stepAt(startX);
 
     const element = (event.target as Element).closest<HTMLElement>('.held');
-    let note = element ? lane.notes.find((item) => item.start === Number(element.dataset.start)) : undefined;
+    let note = element ? lane.notes.find((item) => item.start === Number(element.dataset.note)) : undefined;
     // The chosen note's ends can also be caught from just outside it, which is what makes a short one easy to stretch.
     if (!note && selection.lane === index) {
       const reach = (touch ? 16 : 7) / stepWidth;
@@ -264,7 +306,7 @@ export function LanesView({
     let level = LEVEL_REST;
     let grab = 0;
     /** Room to draw in, and where the drawing began. */
-    let room = { from: 0, to: loop };
+    let room = { from: 0, to: own };
 
     if (note) {
       offset = note.offset;
@@ -278,12 +320,12 @@ export function LanesView({
       onGestureStart();
     } else {
       // Pressing just before a note that is off the grid still finds the gap around it.
-      const gap = freeSpan(lane, Math.min(loop, Math.max(0, pressed)), loop);
+      const gap = freeSpan(lane, Math.min(own, Math.max(0, pressed)), own);
       if (gap.to - gap.from < SHORTEST) return;
       start = Math.max(gap.from, Math.min(start, gap.to - SHORTEST));
       onGestureStart();
       room = gap;
-      onEdit(index, (current) => addNote(current, start, grid ?? SHORTEST, loop), true);
+      onEdit(index, (current) => addNote(current, start, grid ?? SHORTEST, own), true);
       mode = 'draw';
     }
     onSelect({ lane: index, start });
@@ -310,7 +352,7 @@ export function LanesView({
           index,
           (current) => {
             const without = removeNote(current, start);
-            const drawn = addNote(without, span.start, span.length, loop);
+            const drawn = addNote(without, span.start, span.length, own);
             if (drawn === without) return current;
             landed = span.start;
             return drawn;
@@ -322,7 +364,7 @@ export function LanesView({
           onSelect({ lane: index, start });
         }
       } else if (mode === 'end') {
-        onEdit(index, (current) => stretchEnd(current, start, settle(at - grab, grid), loop), true);
+        onEdit(index, (current) => stretchEnd(current, start, settle(at - grab, grid), own), true);
       } else if (mode === 'move' || mode === 'start') {
         const change = mode === 'move' ? moveNote : stretchStart;
         const target = settle(at - grab, grid);
@@ -330,7 +372,7 @@ export function LanesView({
         onEdit(
           index,
           (current) => {
-            const [changed, landed] = change(current, start, target, loop);
+            const [changed, landed] = change(current, start, target, own);
             next = landed;
             return changed;
           },
@@ -367,7 +409,7 @@ export function LanesView({
       window.removeEventListener('pointercancel', finish);
       fingersRef.current.delete(pointerId);
       // A plain press leaves one beat, which is easy to see and to grab.
-      if (mode === 'draw' && !moved) onEdit(index, (current) => stretchEnd(current, start, start + 4, loop), true);
+      if (mode === 'draw' && !moved) onEdit(index, (current) => stretchEnd(current, start, start + 4, own), true);
       onAudition(pointerId, index, null);
       onGestureEnd();
     };
@@ -408,29 +450,31 @@ export function LanesView({
     const direction = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : -1;
     const by = direction * nudge;
     const lane = pattern.lanes[index];
+    const own = spanOf(lane, loop);
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       const offset = nextNoteOffset(feel, lane, note.offset, direction);
       if (offset !== null) onEdit(index, (current) => tuneNote(current, note.start, offset));
     } else if (event.shiftKey) {
-      onEdit(index, (current) => stretchEnd(current, note.start, note.start + note.length + by, loop));
+      onEdit(index, (current) => stretchEnd(current, note.start, note.start + note.length + by, own));
     } else {
-      onSelect({ lane: index, start: moveNote(lane, note.start, note.start + by, loop)[1] });
-      onEdit(index, (current) => moveNote(current, note.start, note.start + by, loop)[0]);
+      onSelect({ lane: index, start: moveNote(lane, note.start, note.start + by, own)[1] });
+      onEdit(index, (current) => moveNote(current, note.start, note.start + by, own)[0]);
     }
   });
 
   const lane = pattern.lanes[selection.lane];
   const note = lane?.notes.find((item) => item.start === selection.start) ?? null;
   const addAtGap = (index: number) => {
-    for (let start = 0; start < loop; start += 4) {
-      if (freeSpan(pattern.lanes[index], start, loop).to - start < 4) continue;
-      onEdit(index, (current) => addNote(current, start, 8, loop));
+    const own = spanOf(pattern.lanes[index], loop);
+    for (let start = 0; start < own; start += 4) {
+      if (freeSpan(pattern.lanes[index], start, own).to - start < 4) continue;
+      onEdit(index, (current) => addNote(current, start, 8, own));
       onSelect({ lane: index, start });
       return;
     }
   };
   const stretch = (by: number) => {
-    if (note) onEdit(selection.lane, (current) => stretchEnd(current, note.start, note.start + note.length + by, loop));
+    if (note) onEdit(selection.lane, (current) => stretchEnd(current, note.start, note.start + note.length + by, spanOf(current, loop)));
   };
   const count = pattern.lanes.length;
   const target = note ?? lane;
@@ -442,7 +486,7 @@ export function LanesView({
     return (
       <div className="tray lanesEmpty" role="group" aria-label="Layers">
         <h2>Hold a sound under your beat</h2>
-        <p>Add a layer, then drag along its line. It plays for as long as you draw. Shuffle writes chords for you.</p>
+        <p>Add a layer, then play it on the keys or drag along its line. It lasts as long as you hold it. Shuffle writes chords for you.</p>
         <button type="button" className="key hasText is-bone" onClick={(event) => onAdd(event.currentTarget)}>
           <Plus size={17} aria-hidden="true" />
           Add a layer
@@ -461,14 +505,14 @@ export function LanesView({
       <div className="laneBar">
         <button
           type="button"
-          className="key hasText"
+          className="key hasText addLayer"
           onClick={(event) => onAdd(event.currentTarget)}
           disabled={count >= LANES}
           aria-label="Add a layer"
           title={count >= LANES ? 'Sixteen is the most' : undefined}
         >
           <Plus size={16} aria-hidden="true" />
-          Layer
+          <span>Layer</span>
         </button>
         {pattern.lanes.every((item) => item.notes.length === 0) ? (
           <p className="soundHint">Drag along a line to hold a sound, for exactly as long as you draw. Drag either end to change it.</p>
@@ -481,6 +525,8 @@ export function LanesView({
               level={levelOf(target)}
               color={getInstrument(lane.kind).color}
               onLevel={setLevel}
+              glide={note?.glide === true}
+              onGlide={() => note && onEdit(selection.lane, (current) => markNote(current, note.start, { ...(note.chord ? { chord: note.chord } : {}), ...(note.glide ? {} : { glide: true }) }))}
               onRemove={() => note && remove(selection.lane, note.start)}
               onGestureStart={onGestureStart}
               onGestureEnd={onGestureEnd}
@@ -488,14 +534,16 @@ export function LanesView({
           )
         )}
         <div className="laneExtras">
+          {lane && <RepeatKey span={spanOf(lane, loop)} onChange={(span) => onRepeat(selection.lane, span)} />}
           <SnapAndZoom timeline={timeline} snapOn={snapOn} onToggleSnap={onToggleSnap} around={middle} />
           <button type="button" className="key" onClick={onRecordSound} disabled={count >= LANES} aria-label="Record a sound with the microphone" title="Record a sound">
             <Mic size={17} aria-hidden="true" />
           </button>
-          <button type="button" className="key hasText" aria-pressed={keysOpen} aria-label="Keyboard" onClick={onToggleKeys} title="Play this layer by hand">
+          <button type="button" className="key hasText keysKey" aria-pressed={keysOpen} aria-label="Keyboard" onClick={onToggleKeys} title="Play and record">
             <KeyboardMusic size={18} aria-hidden="true" />
             <span>Keys</span>
           </button>
+          <PageMute name="Layers" muted={pageMuted} onToggle={onTogglePageMute} />
         </div>
       </div>
 
@@ -504,6 +552,7 @@ export function LanesView({
         {pattern.lanes.map((item, index) => (
           <LaneRow
             key={index}
+            loop={loop}
             index={index}
             lane={item}
             view={view}
@@ -540,7 +589,7 @@ export function LanesView({
             {
               label: 'Clear notes',
               disabled: menuLane.notes.length === 0,
-              onPick: () => onEdit(menu.lane, (current) => ({ ...current, notes: [] })),
+              onPick: () => onEdit(menu.lane, ({ span: _span, ...current }) => ({ ...current, notes: [] })),
             },
             { label: 'Delete layer', danger: true, onPick: () => onDelete(menu.lane) },
           ]}

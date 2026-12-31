@@ -9,6 +9,18 @@ import { patternKey } from './usePatternHistory';
 export type CueMode = 'off' | CueRouting['mode'];
 
 const PREFS_KEY = 'picardy-cue-v1';
+/** The outputs used last, so Cue is one press next time. */
+const ROUTE_KEY = 'picardy-cue-route';
+
+function lastRoute(): CueRouting | null {
+  try {
+    const route = JSON.parse(window.localStorage.getItem(ROUTE_KEY) ?? 'null') as CueRouting | null;
+    if (route?.mode === 'split') return { mode: 'split' };
+    return route?.mode === 'devices' && route.roomId && route.headphonesId ? { mode: 'devices', roomId: route.roomId, headphonesId: route.headphonesId } : null;
+  } catch {
+    return null;
+  }
+}
 
 interface CuePrefs {
   volume: number;
@@ -124,6 +136,11 @@ export function useCue({ draftRef, draft, soloTarget, onDropped, onLost }: CueOp
       if (!liveRef.current) updateLive(draftRef.current);
       setHeadphonesLost(false);
       setMode(routing.mode);
+      try {
+        window.localStorage.setItem(ROUTE_KEY, JSON.stringify(routing));
+      } catch {
+        // Private mode: you choose the outputs again next visit.
+      }
     },
     [draftRef, engine, updateLive],
   );
@@ -152,6 +169,7 @@ export function useCue({ draftRef, draft, soloTarget, onDropped, onLost }: CueOp
     onBar,
     drop,
     connect,
+    lastRoute,
     disconnect,
     toggleSolo: useCallback(() => setSolo((current) => !current), []),
     setVolume: useCallback((volume: number) => setPrefs((p) => ({ ...p, volume: clamp(volume, 0, 1) })), []),

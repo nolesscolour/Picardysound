@@ -1,5 +1,5 @@
 import { useMemo, type CSSProperties } from 'react';
-import { STEPS, getInstrument } from '../data/instruments';
+import { GENRES, STEPS, getInstrument, type GenreId } from '../data/instruments';
 import type { PatternSnapshot } from '../lib/state';
 
 interface HomeProps {
@@ -10,6 +10,9 @@ interface HomeProps {
   /** There is a loop of theirs to go back to. */
   started: boolean;
   onEnter: () => void;
+  onStyle: (id: GenreId) => void;
+  /** Your own loop, put aside when a link opened. Missing when there isn't one. */
+  onMine?: () => void;
   /** Go in with the loop playing. */
   onPlay: () => void;
   onNew: () => void;
@@ -17,7 +20,7 @@ interface HomeProps {
 }
 
 /** The way in: what this is, your loop running past as light, and one obvious button. */
-export function Home({ pattern, shared, started, onEnter, onPlay, onNew, onGuide }: HomeProps) {
+export function Home({ pattern, shared, started, onEnter, onStyle, onMine, onPlay, onNew, onGuide }: HomeProps) {
   // One bar, at the loop's own tempo.
   const seconds = (60 / pattern.bpm) * 4;
   const cells = useMemo(
@@ -50,9 +53,25 @@ export function Home({ pattern, shared, started, onEnter, onPlay, onNew, onGuide
           <button type="button" className="homeKey is-main" onClick={shared ? onPlay : onEnter}>
             {shared ? 'Play it' : started ? 'Keep going' : 'Make a beat'}
           </button>
-          <button type="button" className="homeKey" onClick={shared || started ? onNew : onGuide}>
-            {shared || started ? 'New beat' : 'How it works'}
-          </button>
+          {shared && onMine ? (
+            <button type="button" className="homeKey" onClick={onMine}>
+              Back to my loop
+            </button>
+          ) : (
+            <button type="button" className="homeKey" onClick={shared || started ? onNew : onGuide}>
+              {shared || started ? 'New beat' : 'How it works'}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="homeStyles" role="group" aria-label="Start from a style">
+        <span>Or start from a style</span>
+        <div>
+          {GENRES.map(({ id, label }) => (
+            <button type="button" className="homeStyle" key={id} onClick={() => onStyle(id)}>
+              {label}
+            </button>
+          ))}
         </div>
       </div>
     </main>

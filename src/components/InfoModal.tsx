@@ -19,6 +19,10 @@ const MOVES = [
     body: 'Press a name at the start of a row to pick another sound. Colour shows the kind: drums, bass, keys or texture. M mutes a row and keeps its tiles.',
   },
   {
+    title: 'Start from a style',
+    body: 'Press Styles on Beat for a whole loop: house, afro house, techno, hip-hop, R&B and more. Change anything you like. The same styles narrow the list in every sound menu.',
+  },
+  {
     title: 'Hold a sound under the beat',
     body: 'Open Layers, press + and drag along the line. The sound starts and stops exactly where you do. Drag either end to stretch it, its middle to move it, or up and down to change the note. Zoom in for fine edges, and drag the ruler to slide along. Snap holds everything to the grid.',
   },
@@ -35,8 +39,16 @@ const MOVES = [
     body: 'Press the microphone on Pads or Layers, or Record a sound in any sound menu. After three, two, one, sing, speak or tap something. Silence is cut off and the note is found for you. Then trim it, reverse it, or change its tone, fade and grit.',
   },
   {
-    title: 'Play the keys',
-    body: 'Open Keys on Layers and play the chosen layer with as many fingers as you like. With a scale on, there are no wrong notes. Record counts you in, then writes what you hold onto the lines.',
+    title: 'Loop what you play',
+    body: 'Open Keys on Layers or Piano. Press Record, wait for the count and play. How long you hold a key is how long the note lasts. Press Loop it and it goes round at the shortest clean length, with no blank space. Keep playing to add more.',
+  },
+  {
+    title: 'Shape the notes',
+    body: 'Sustain lets notes ring until the next ones. Slide glides between them. Chords plays three notes from one finger. Easy keys shows only right notes. The strip on the left bends whatever you hold. Dimmed keys are outside your scale and play their neighbour.',
+  },
+  {
+    title: 'Mix it all in Master',
+    body: 'Press the small picture of your loop by the play button. Everything is there by page, with a volume, M to mute and S to hear it alone. Press a name to go to it.',
   },
   {
     title: 'Play the pads',

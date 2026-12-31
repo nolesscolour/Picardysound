@@ -24,6 +24,8 @@ interface ToolsDrawerProps {
   onShare: () => void;
   onDownload: () => void;
   onImport: () => void;
+  /** Put back the loop you had before a shared one opened. Missing when there isn't one. */
+  onMine?: () => void;
   onOpenCue: () => void;
   onOpenGuide: () => void;
   /** The page being edited decides what Clear clears. */
@@ -42,6 +44,7 @@ export function ToolsDrawer({
   onHome,
   onDownload,
   onImport,
+  onMine,
   canUndo,
   canRedo,
   hoverSound,
@@ -145,6 +148,18 @@ export function ToolsDrawer({
             <span className="toolText">
               <strong>Load the new version</strong>
               <small>Your loop and recordings stay as they are</small>
+            </span>
+          </button>
+        )}
+
+        {onMine && (
+          <button type="button" className="toolLine" onClick={onMine}>
+            <span className="toolLineIcon" aria-hidden="true">
+              <Undo2 size={17} />
+            </span>
+            <span className="toolText">
+              <strong>Back to my loop</strong>
+              <small>The one you had before you opened a link</small>
             </span>
           </button>
         )}

@@ -769,6 +769,11 @@ export class AudioEngine {
     return sample;
   }
 
+  /** Get a recording ready, so its first note doesn't hold up the next finger. */
+  prepare(kind: InstrumentKind): void {
+    if (isRecKind(kind)) this.sampleFor(kind);
+  }
+
   /** Plays once, or loops its middle while held. Higher notes run faster, like speeding up tape. */
   private voiceRecording(out: GainNode, kind: RecKind, offset: number, t: number, velocity: number): AudioBufferSourceNode | null {
     const ctx = this.ctx!;

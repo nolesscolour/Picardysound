@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CircleHelp, Dices, Headphones, Menu, Pause, Play, Redo2, SlidersVertical, Square, Undo2 } from 'lucide-react';
+import { BeatBar } from './components/BeatBar';
 import { Board, type BoardActions, type Cell } from './components/Board';
 import { CuePanel } from './components/CuePanel';
 import { CountIn } from './components/CountIn';
@@ -9,19 +10,24 @@ import { InfoModal } from './components/InfoModal';
 import { InstrumentPicker } from './components/InstrumentPicker';
 import { LanesView, nextNoteOffset, type LaneSelection } from './components/LanesView';
 import { LoopScreen } from './components/LoopScreen';
-import { NoteKeys } from './components/NoteKeys';
+import { Keyboard, type PlayStyle } from './components/Keyboard';
+import { MasterPanel } from './components/MasterPanel';
 import { PadsView } from './components/PadsView';
 import { PianoView } from './components/PianoView';
 import { FX_KEYS, FxPanel, PanelHandle, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
+import { StyleDialog } from './components/StyleDialog';
 import { SoundRecorder } from './components/SoundRecorder';
 import { ToolsDrawer } from './components/ToolsDrawer';
 import { getAudioEngine, type AudioStatus, type Bus, type HeldVoice, type OutputLoss } from './audio/engine';
 import { BEAT_FX, HOLD_FX } from './audio/roomFx';
+import { stepInScale } from './audio/harmony';
 import { clamp } from './audio/theory';
-import { PITCH_RANGE, STEPS, getInstrument, noteFor, type InstrumentKind, type RecKind } from './data/instruments';
+import { PITCH_RANGE, STEPS, getInstrument, noteFor, type GenreId, type InstrumentKind, type RecKind } from './data/instruments';
 import { generateShuffleSteps } from './data/shuffle';
+import { styleLoop, styleName } from './data/styles';
 import { useCue } from './hooks/useCue';
 import { useEvent } from './hooks/useEvent';
+import { useLooper } from './hooks/useLooper';
 import { useMidi } from './hooks/useMidi';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePads } from './hooks/usePads';
@@ -29,10 +35,13 @@ import { patternKey, usePatternHistory } from './hooks/usePatternHistory';
 import { usePerform } from './hooks/usePerform';
 import { useSequencer } from './hooks/useSequencer';
 import { useTileGestures } from './hooks/useTileGestures';
-import { NOTE_KEYS, noteKeys, offsetForMidi, recordHeld } from './lib/keys';
-import { LANES, homePitch, levelNote, newLane, shuffleLanes, suggestKind, tuneNote, type HeldNote, type Lane } from './lib/lanes';
+import { allKeys, homeIndex, wideKeys } from './lib/keyboard';
+import { NOTE_KEYS, offsetForMidi } from './lib/keys';
+import { LANES, NOTE_RANGE, homePitch, levelNote, newLane, shuffleLanes, suggestKind, tuneNote, type HeldNote, type Lane } from './lib/lanes';
 import { LEVEL_REST, gainOf, levelOf, withLevel } from './lib/level';
-import { layersHaveSound, nextOffset, resolveKind, resolveNote, type PlayedNote } from './lib/layers';
+import { layersHaveSound, nextOffset, resolveKind, resolveNote, withSolo, type PlaybackLayers, type PlayedNote, type Solo } from './lib/layers';
+import { repeatEvery, spanLabel, type LoopTarget } from './lib/looper';
+import { forgetAside, putAside, readAside } from './lib/mine';
 import {
   PIANO_RANGE,
   changePianoSound,
@@ -40,7 +49,6 @@ import {
   inKey,
   movePianoNote,
   pianoRows,
-  recordPiano,
   shufflePiano,
   withLine,
   type Piano,
@@ -112,6 +120,19 @@ const COUNT_BEATS = 4;
 
 const PANEL_KEY = 'picardy-panel-v2';
 const SNAP_KEY = 'picardy-snap';
+const PLAY_KEY = 'picardy-play-style';
+const PLAY_DEFAULTS: PlayStyle = { sustain: false, slide: false, chords: false, easy: false };
+/** A slide starts from the last note only while it is still in your ears, in milliseconds. */
+const SLIDE_MEMORY = 2500;
+
+function readPlayStyle(): PlayStyle {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(PLAY_KEY) ?? '{}') as Partial<PlayStyle>;
+    return { sustain: saved.sustain === true, slide: saved.slide === true, chords: saved.chords === true, easy: saved.easy === true };
+  } catch {
+    return PLAY_DEFAULTS;
+  }
+}
 
 function readSnap(): boolean {
   try {
@@ -165,6 +186,7 @@ function readBootState(): BootState {
   if (token) {
     const shared = decodeShare(token);
     if (shared) {
+      putAside(base, patternKey(shared), patternKey, UNTOUCHED);
       return {
         pattern: shared,
         ...prefs,
@@ -244,6 +266,14 @@ export default function App() {
   const [laneSelection, setLaneSelection] = useState<LaneSelection>({ lane: 0, start: null });
   const [pianoSelection, setPianoSelection] = useState<PianoNoteId | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [stylesOpen, setStylesOpen] = useState(false);
+  const [masterOpen, setMasterOpen] = useState(false);
+  const [mine, setMine] = useState(readAside);
+  /** What Master lets through on its own. Never saved into the loop. */
+  const [solo, setSolo] = useState<Solo | null>(null);
+  const soloRef = useRef(solo);
+  soloRef.current = solo;
+  const [padsMuted, setPadsMuted] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [cueOpen, setCueOpen] = useState(false);
   const [picker, setPicker] = useState<PickerTarget | null>(null);
@@ -309,6 +339,18 @@ export default function App() {
     ),
   });
   const cueOn = cue.mode !== 'off';
+  /** What each mix plays, once Master's solo applies. It isolates the loop you are editing. */
+  const soloedRef = useRef<{ from: PatternSnapshot; solo: Solo | null; to: PatternSnapshot } | null>(null);
+  const cueLayers = cue.getLayers;
+  const getLayers = useCallback((): PlaybackLayers => {
+    const layers = cueLayers();
+    const only = soloRef.current;
+    if (!only) return layers;
+    const from = layers.cue ?? layers.live;
+    if (soloedRef.current?.from !== from || soloedRef.current.solo !== only) soloedRef.current = { from, solo: only, to: withSolo(from, only) };
+    const { to } = soloedRef.current;
+    return layers.cue ? { ...layers, cue: to } : { ...layers, live: to };
+  }, [cueLayers]);
   const previewBusRef = useRef<Bus>('live');
   previewBusRef.current = cueOn ? 'cue' : 'live';
 
@@ -469,27 +511,58 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const rollSourceRef = useRef<() => ReturnType<typeof usePerform>['rollRef']['current']>(() => null);
   const padStepRef = useRef<(step: number, time: number, stepDur: number) => void>(() => {});
+  /** True while the keys are recording a loop. */
+  const loopingRef = useRef(false);
+  const loopStageRef = useRef<ReturnType<typeof useLooper>['stage']>('idle');
   const sequencer = useSequencer({
-    getLayers: cue.getLayers,
+    getLayers,
     onBar: cue.onBar,
     getRoll: () => rollSourceRef.current(),
-    canRunEmpty: () => recordingRef.current,
+    canRunEmpty: () => recordingRef.current || loopingRef.current,
     onSchedule: (step, time, stepDur) => {
       if (step >= 0) {
         engine.tickFx(step, time, stepDur);
         padStepRef.current(step, time, stepDur);
       }
-      if (recordingRef.current && step % 4 === 0) {
+      // Clicks stop once a take loops: from then on you can hear the time in what you played.
+      if ((recordingRef.current || loopStageRef.current === 'count' || loopStageRef.current === 'take') && step % 4 === 0) {
         engine.trigger('rim', step % 16 === 0 ? 7 : 0, time, stepDur, 0.6, previewBusRef.current);
       }
     },
     onEmpty: notifyEmpty,
     onBlocked: notifyBlocked,
   });
-  const { isPlaying, heads, nearestStep, position, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
+  const { isPlaying, heads, nearestStep, position, realign, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
 
   const perform = usePerform(isPlaying, (cue.live ?? pattern).bpm);
   rollSourceRef.current = () => perform.rollRef.current;
+
+  /** What the keys play and record into. */
+  const keysTarget: LoopTarget = page === 'piano' ? 'piano' : laneSelection.lane;
+  const looperClock = useMemo(
+    () => ({ position, realign, startFromTop: sequencer.startFromTop, stop: stopSequencer, isPlaying }),
+    [isPlaying, position, realign, sequencer.startFromTop, stopSequencer],
+  );
+  const looper = useLooper({
+    sequencer: looperClock,
+    getPattern: useCallback(() => patternRef.current, []),
+    target: keysTarget,
+    hasSound: () => layersHaveSound(getLayers()),
+    apply: applyPattern,
+    beginGesture,
+    releaseGesture,
+    endGesture,
+    snap: snapOn,
+    runningRef: loopingRef,
+    onLooped: (span) => notify(`Looping ${spanLabel(span)}. Keep playing to add more.`),
+  });
+  loopStageRef.current = looper.stage;
+  /** Finish what the keys are recording. A take you were playing is kept. */
+  const endLooping = () => {
+    if (looper.stage === 'idle') return;
+    looper.loopIt();
+    looper.finish();
+  };
 
   /** Step the take starts on. Anything played before it belongs to the count-in. */
   const takeFromRef = useRef(0);
@@ -525,6 +598,16 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (looper.stage === 'count') {
+      let frame = 0;
+      const tick = () => {
+        const left = looper.beatsLeft();
+        setCountIn(left !== null && left > 0 ? Math.min(left, 6) : null);
+        frame = requestAnimationFrame(tick);
+      };
+      tick();
+      return () => cancelAnimationFrame(frame);
+    }
     if (!recording) {
       setCountIn(null);
       return;
@@ -540,7 +623,7 @@ export default function App() {
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [position, recording]);
+  }, [looper.beatsLeft, looper.stage, position, recording]);
 
   /** Where something played now lands in the take. Null before it starts, but a touch early still counts as on time. */
   const takeStep = (at: number | null): number | null => (at === null || at < takeFromRef.current - 0.5 ? null : Math.max(takeFromRef.current, at));
@@ -551,6 +634,7 @@ export default function App() {
 
   const getPattern = useCallback(() => patternRef.current, []);
   const playPad = useEvent((pad: Pad, when?: number, stepDur?: number) => {
+    if (padsMuted) return;
     const note = { ...resolveKind(patternRef.current, pad.kind, pad.offset), gain: gainOf(levelOf(pad)) };
     if (when !== undefined && stepDur !== undefined) {
       engine.trigger(pad.kind, note.offset, when, stepDur, 0.92, previewBusRef.current, note.chord, note.gain);
@@ -580,11 +664,11 @@ export default function App() {
   useEffect(() => {
     if (!isPlaying) return;
     // The ref is already set when playback starts for a take; the state is not.
-    if (!recordingRef.current && !layersHaveSound(cue.getLayers())) {
+    if (!recordingRef.current && !loopingRef.current && !layersHaveSound(getLayers())) {
       pauseSequencer();
       notify('Paused. Nothing left to play.');
     }
-  }, [cue.getLayers, cue.live, cue.solo, isPlaying, notify, laneSelection.lane, pattern.lanes, pattern.piano, pattern.rowMuted, pattern.tiles, pauseSequencer, recording, selection.row]);
+  }, [getLayers, cue.live, cue.solo, isPlaying, looper.stage, notify, laneSelection.lane, pattern, pauseSequencer, recording, selection.row, solo]);
 
   /* ----------------------------- tile editing ----------------------------- */
 
@@ -653,7 +737,7 @@ export default function App() {
 
   /** Sounds held by fingers and keys, one per finger or key. */
   const voicesRef = useRef(new Map<string | number, HeldVoice & { sounds: string }>());
-  const holdVoice = useEvent((id: string | number, kind: InstrumentKind, offset: number, gain: number) => {
+  const holdVoice = useEvent((id: string | number, kind: InstrumentKind, offset: number, gain: number, byHand?: { from?: number }) => {
     const sounds = `${kind}:${offset}`;
     const current = voicesRef.current.get(id);
     if (current?.sounds === sounds) {
@@ -664,7 +748,7 @@ export default function App() {
     voicesRef.current.delete(id);
     if (!engine.isUnlocked()) return;
     const note = resolveKind(patternRef.current, kind, offset);
-    const voice = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord, gain);
+    const voice = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord, gain, byHand && { ...byHand, byHand: true });
     if (voice) voicesRef.current.set(id, { ...voice, sounds });
   });
   const dropVoice = useEvent((id: string | number) => {
@@ -683,6 +767,7 @@ export default function App() {
   });
 
   const selectLane = useEvent((next: LaneSelection, quiet = false) => {
+    if (next.lane !== laneSelection.lane) endLooping();
     setLaneSelection(next);
     if (quiet) return;
     const target = patternRef.current.lanes[next.lane];
@@ -726,73 +811,120 @@ export default function App() {
 
   /* ----------------------------- keys ----------------------------- */
 
-  const [keysOpen, setKeysOpen] = useState(false);
-  const [keysOctave, setKeysOctave] = useState<-1 | 0>(0);
-  const wideKeys = useMediaQuery('(min-width: 1000px)');
-  const keysShown = page === 'layers' && keysOpen && lane !== undefined;
-  const keyList = keysShown ? noteKeys(pattern, lane.kind, wideKeys, keysOctave) : [];
-  /** Notes the computer's keyboard plays, from the first letter up. */
+  const roomyKeys = useMediaQuery('(min-width: 1000px) and (min-height: 561px)');
+  const [keysOpen, setKeysOpen] = useState({ layers: roomyKeys, piano: false });
+  const [playStyle, setPlayStyle] = useState(readPlayStyle);
+  const keysKind = page === 'piano' ? pattern.piano.kind : page === 'layers' ? lane?.kind : undefined;
+  const keysShown = keysKind !== undefined && ((page === 'layers' && keysOpen.layers) || (page === 'piano' && keysOpen.piano));
+  const keyList = useMemo(() => (keysKind ? allKeys({ key: pattern.key, scale: pattern.scale, chord: pattern.chord }, keysKind) : []), [keysKind, pattern.chord, pattern.key, pattern.scale, soundsVersion]);
+  useEffect(() => {
+    if (keysShown && keysKind && audio.unlocked) engine.prepare(keysKind);
+  }, [audio.unlocked, engine, keysKind, keysShown, soundsVersion]);
+  /** Notes the computer's keyboard plays, from the home note up. */
   const typedNotes = () => {
-    if (page !== 'piano') return keyList.slice(firstKey).map((key) => key.offset);
-    const { kind } = pattern.piano;
-    return pianoRows(pattern, kind).filter((offset) => offset >= homePitch(kind, pattern.key)).reverse();
+    const wide = wideKeys(keyList, playStyle.easy);
+    return wide.slice(homeIndex(wide)).map((key) => key.offset);
   };
-  // The computer's home row starts on the home note, wherever that is on screen.
-  const firstKey = wideKeys ? Math.max(0, keyList.findIndex((key, index) => key.isHome && index > 0)) : 0;
-  const keysHeldRef = useRef(new Map<string, { target: number | 'piano'; offset: number; start: number | null }>());
+
+  /** Everything sounding from the keys. A chord from one finger is several entries with the same `finger`. */
+  const keysHeldRef = useRef(new Map<string, { finger: string; offset: number; ringing: boolean }>());
   const [keysDown, setKeysDown] = useState<ReadonlySet<number>>(new Set());
   const showKeysDown = () => setKeysDown(new Set([...keysHeldRef.current.values()].map((key) => key.offset)));
+  const lastPlayedRef = useRef<{ offset: number; at: number } | null>(null);
 
-  /** Where a key press lands. With Snap off, your timing is kept as you played it. */
-  const playedAt = () => (snapOn ? nearestStep() : position());
-
-  const pressKey = useEvent((id: string, offset: number) => {
-    const target = page === 'piano' ? patternRef.current.piano : patternRef.current.lanes[laneSelection.lane];
-    if (!target || keysHeldRef.current.has(id)) return;
-    keysHeldRef.current.set(id, {
-      target: page === 'piano' ? 'piano' : laneSelection.lane,
-      offset,
-      start: recordingRef.current ? takeStep(playedAt()) : null,
-    });
-    showKeysDown();
-    if (engine.isUnlocked()) {
-      holdVoice(id, target.kind, offset, gainOf(levelOf(target)));
-      return;
-    }
-    void engine.unlock().then((ok) => {
-      if (ok && keysHeldRef.current.has(id)) holdVoice(id, target.kind, offset, gainOf(levelOf(target)));
-    });
-  });
-  const releaseKey = useEvent((id: string) => {
-    const held = keysHeldRef.current.get(id);
-    if (!held) return;
+  const letGo = (id: string) => {
     keysHeldRef.current.delete(id);
     dropVoice(id);
+    looper.noteOff(id);
+  };
+  const letRingingGo = () => {
+    for (const [id, key] of [...keysHeldRef.current]) if (key.ringing) letGo(id);
+  };
+
+  const pressKey = useEvent((finger: string, pressed: number) => {
+    const current = patternRef.current;
+    const target = page === 'piano' ? current.piano : current.lanes[laneSelection.lane];
+    const held = keysHeldRef.current;
+    if (!target || [...held.values()].some((key) => key.finger === finger && !key.ringing)) return;
+    // Sustain lasts until the next notes, so chords never pile up into mud.
+    if (![...held.values()].some((key) => !key.ringing)) letRingingGo();
+    const { kind } = target;
+    const inst = getInstrument(kind);
+    const root = resolveKind(current, kind, pressed).offset;
+    const midi = (inst.baseMidi ?? 60) + root;
+    const offsets = playStyle.chords && inst.pitched ? [0, 2, 4].map((up) => root + stepInScale(midi, current.key, current.scale, up) - stepInScale(midi, current.key, current.scale, 0)) : [root];
+    const last = lastPlayedRef.current;
+    const from = playStyle.slide && last && last.offset !== root && performance.now() - last.at < SLIDE_MEMORY ? last.offset : undefined;
+    lastPlayedRef.current = { offset: root, at: performance.now() };
+    const sound = () =>
+      offsets.forEach((offset, index) => {
+        const id = `${finger}/${index}`;
+        if (held.has(id)) holdVoice(id, kind, offset, gainOf(levelOf(target)), { from: index === 0 ? from : undefined });
+      });
+    offsets.forEach((offset, index) => {
+      const id = `${finger}/${index}`;
+      for (const [other, key] of [...held]) if (key.ringing && key.offset === offset) letGo(other);
+      if (held.has(id)) letGo(id);
+      held.set(id, { finger, offset, ringing: false });
+      looper.noteOn(id, offset, index === 0 && from !== undefined ? true : undefined);
+    });
     showKeysDown();
-    const end = held.start === null ? null : playedAt();
-    if (held.start === null || end === null) return;
-    const { target, start, offset } = held;
-    const length = snapOn ? Math.max(1, end - start) : end - start;
-    applyPattern(
-      (latest) =>
-        target === 'piano'
-          ? { ...latest, piano: recordPiano(latest.piano, start, length, offset, stepsIn(latest)) }
-          : recordHeld(latest, target, start, length, offset),
-      { coalesce: 'record' },
-    );
+    if (engine.isUnlocked()) sound();
+    else void engine.unlock().then((ok) => ok && sound());
   });
-  const releaseKeys = useEvent(() => [...keysHeldRef.current.keys()].forEach(releaseKey));
+  const releaseKey = useEvent((finger: string) => {
+    let changed = false;
+    for (const [id, key] of [...keysHeldRef.current]) {
+      if (key.finger !== finger || key.ringing) continue;
+      changed = true;
+      lastPlayedRef.current = lastPlayedRef.current && { ...lastPlayedRef.current, at: performance.now() };
+      if (playStyle.sustain) key.ringing = true;
+      else letGo(id);
+    }
+    if (changed) showKeysDown();
+  });
+  const releaseKeys = useEvent(() => {
+    if (keysHeldRef.current.size === 0) return;
+    for (const id of [...keysHeldRef.current.keys()]) letGo(id);
+    showKeysDown();
+  });
   useEffect(() => {
     window.addEventListener('blur', releaseKeys);
     return () => window.removeEventListener('blur', releaseKeys);
   }, [releaseKeys]);
-  const closeKeys = () => {
-    releaseKeys();
-    stopRecording();
-    setKeysOpen(false);
+  const changePlayStyle = useEvent((patch: Partial<PlayStyle>) => {
+    const next = { ...playStyle, ...patch };
+    setPlayStyle(next);
+    if (patch.sustain === false) {
+      letRingingGo();
+      showKeysDown();
+    }
+    try {
+      window.localStorage.setItem(PLAY_KEY, JSON.stringify(next));
+    } catch {
+      // Private mode: the choice lasts for this visit.
+    }
+  });
+  /** The keyboard and the controls together would leave no room for the notes. Opening the controls again brings both. */
+  const makeRoomForKeys = () => {
+    if (window.innerHeight < 1000) setPanel(null);
+  };
+  const toggleKeys = (which: 'layers' | 'piano') => {
+    if (keysOpen[which]) {
+      releaseKeys();
+      endLooping();
+    } else makeRoomForKeys();
+    setKeysOpen({ ...keysOpen, [which]: !keysOpen[which] });
   };
 
-  const dialogOpen = home || infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
+  const changeRepeat = useEvent((target: LoopTarget, span: number) => {
+    endGesture();
+    const longer = span > stepsIn(patternRef.current);
+    applyPattern((current) => repeatEvery(current, target, span));
+    if (longer) notify(`The loop is now ${spanLabel(span)} long. Everything else repeats to fill it.`);
+  });
+
+  const dialogOpen = home || stylesOpen || infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
   /** A plugged-in keyboard plays whatever the page is about: pads, the selected layer or the selected row. */
   const midi = useMidi((note, isDown) => {
     const id = `midi-${note}`;
@@ -814,7 +946,7 @@ export default function App() {
     }
     const kind = page === 'layers' ? lane?.kind : pattern.rowInstruments[selection.row];
     if (!kind) return;
-    const { offset } = resolveKind(pattern, kind, offsetForMidi(kind, pattern.key, note));
+    const { offset } = resolveKind(pattern, kind, offsetForMidi(kind, pattern.key, note, page === 'layers' ? PIANO_RANGE : undefined));
     if (page === 'layers') pressKey(id, offset);
     else playKind(kind, offset);
   });
@@ -825,6 +957,7 @@ export default function App() {
   });
 
   const insertLane = (at: number, next: Lane) => {
+    endLooping();
     endGesture();
     applyPattern((current) => ({ ...current, lanes: [...current.lanes.slice(0, at), next, ...current.lanes.slice(at)] }));
     setLaneSelection({ lane: at, start: null });
@@ -847,6 +980,7 @@ export default function App() {
   });
 
   const deleteLane = useEvent((index: number) => {
+    endLooping();
     endGesture();
     const { name } = getInstrument(patternRef.current.lanes[index].kind);
     applyPattern((current) => ({ ...current, lanes: current.lanes.filter((_, i) => i !== index) }));
@@ -905,6 +1039,7 @@ export default function App() {
         color: inst.color,
         note: noteFor(inst, resolveKind(pattern, lane.kind, lane.pitch + (heldNote?.offset ?? 0)).offset),
         value: heldNote ? heldNote.offset : lane.pitch,
+        range: heldNote ? NOTE_RANGE : undefined,
         scopes: [
           { id: 'lane', label: 'Layer', active: !heldNote, onPick: () => setLaneSelection({ lane: laneSelection.lane, start: null }) },
           {
@@ -915,7 +1050,7 @@ export default function App() {
             onPick: () => setLaneSelection({ lane: laneSelection.lane, start: heldNote?.start ?? lane.notes[0].start }),
           },
         ],
-        onChange: (value) => setLanePitch(toNote(value)),
+        onChange: (value) => setLanePitch(heldNote ? clamp(Math.round(value), -NOTE_RANGE, NOTE_RANGE) : toNote(value)),
         onNudge: (direction) => {
           const next = heldNote
             ? nextNoteOffset(pattern, lane, heldNote.offset, direction)
@@ -1157,6 +1292,7 @@ export default function App() {
   const goInside = (inside: boolean) => {
     if (!inside) {
       stopRecording();
+      endLooping();
       releaseKeys();
       pads.releaseAll();
       perform.release();
@@ -1190,6 +1326,7 @@ export default function App() {
         notify('There are no layers to clear.');
         return;
       }
+      endLooping();
       applyPattern((latest) => ({ ...latest, lanes: [] }));
       notify('Layers cleared. Undo brings them back.');
       return;
@@ -1199,7 +1336,8 @@ export default function App() {
         notify('The piano is already clear.');
         return;
       }
-      editPiano((piano) => ({ ...piano, notes: [] }));
+      endLooping();
+      editPiano(({ span: _span, ...piano }) => ({ ...piano, notes: [] }));
       notify('Piano cleared. Undo brings it back.');
       return;
     }
@@ -1215,6 +1353,54 @@ export default function App() {
       cellPitch: latest.cellPitch.map((row) => row.map(() => null)),
     }));
     notify('Tiles cleared. Undo brings them back.');
+  };
+
+  const togglePageMute = useEvent((which: Page) => {
+    if (which === 'pads') {
+      setPadsMuted(!padsMuted);
+      return;
+    }
+    endGesture();
+    applyPattern((current) =>
+      which === 'beat'
+        ? { ...current, beatMuted: !current.beatMuted }
+        : which === 'layers'
+          ? { ...current, lanesMuted: !current.lanesMuted }
+          : { ...current, piano: { ...current.piano, muted: !current.piano.muted } },
+    );
+  });
+  const pageMuted: Record<Page, boolean> = { beat: pattern.beatMuted, layers: pattern.lanesMuted, piano: pattern.piano.muted, pads: padsMuted };
+
+  /** Swap in another whole loop. Undo brings the last one back. */
+  const swapLoop = (next: PatternSnapshot) => {
+    endLooping();
+    stopRecording();
+    endGesture();
+    applyPattern(next);
+    setSolo(null);
+    setSelection(firstActiveCell(next));
+    setPitchScope('row');
+    setLaneSelection({ lane: 0, start: null });
+    setPianoSelection(null);
+  };
+
+  const startStyle = (id: GenreId) => {
+    const next = styleLoop(id);
+    swapLoop(next);
+    setStylesOpen(false);
+    notify(`${styleName(id)} at ${next.bpm} BPM. Change anything. Undo brings your loop back.`);
+    // The new loop is drawn before it plays.
+    if (!isPlaying) requestAnimationFrame(() => void togglePlayback());
+  };
+
+  const backToMine = () => {
+    if (!mine) return;
+    swapLoop(patternOf(mine));
+    forgetAside();
+    setMine(null);
+    setIsShared(false);
+    setToolsOpen(false);
+    notify('Your own loop is back.');
   };
 
   const handleUndo = () => {
@@ -1281,10 +1467,8 @@ export default function App() {
       endGesture();
       const kept = await addImported(fresh);
       const moved = moveSounds(loop.pattern, loop.pads, slots);
-      applyPattern(moved.pattern);
+      swapLoop(moved.pattern);
       if (JSON.stringify(moved.pads) !== JSON.stringify(pads.pads)) pads.loadBank(moved.pads);
-      setSelection(firstActiveCell(moved.pattern));
-      setLaneSelection({ lane: 0, start: null });
       setToolsOpen(false);
       goTo('beat');
       notify(kept ? 'Loop imported. Undo brings your last one back.' : 'Loop imported, but this browser won’t keep its recordings after you close the page.');
@@ -1408,7 +1592,7 @@ export default function App() {
         if (event.repeat) return;
         if (key === 'm') setMuted((current) => !current);
         else if (key === 'l') setLevelMode((on) => !on);
-        else if (key === 'h') showPanel(panel ? null : lastTabRef.current);
+        else if (key === 'h') masterOpen ? setMasterOpen(false) : showPanel(panel ? null : lastTabRef.current);
         else if (key === 'd' && cueOn && (cue.isDirty || cue.armed)) cue.drop(isPlaying);
         else if (key === 'f' && document.fullscreenEnabled) void toggleFullscreen();
       }
@@ -1446,15 +1630,40 @@ export default function App() {
   }, []);
 
   const goTo = (next: Page) => {
+    setMasterOpen(false);
     if (next === page) return;
     stopRecording();
+    endLooping();
     pads.releaseAll();
     releaseKeys();
     voicesRef.current.forEach((voice) => voice.stop());
     voicesRef.current.clear();
     // A key held while changing page would never see its release.
     if (!perform.latch) perform.release();
+    if ((next === 'layers' && keysOpen.layers && patternRef.current.lanes.length > 0) || (next === 'piano' && keysOpen.piano)) makeRoomForKeys();
     setPage(next);
+  };
+
+  /** Cue is one press once it has been set up. The first time, it asks which outputs to use. */
+  const toggleCue = () => {
+    if (cueOn) {
+      cue.disconnect();
+      return;
+    }
+    const route = cue.lastRoute();
+    if (!route) {
+      setCueOpen(true);
+      return;
+    }
+    // Straight from the press: Safari refuses to switch outputs any later.
+    cue.connect(route).catch(() => setCueOpen(true));
+  };
+
+  const openFromMaster = (next: Page, index?: number) => {
+    goTo(next);
+    if (index === undefined) return;
+    if (next === 'beat') setSelection((previous) => ({ row: index, step: previous.step }));
+    if (next === 'layers') setLaneSelection({ lane: index, start: null });
   };
 
   const selectRow = useEvent(handleSelectRow);
@@ -1554,6 +1763,14 @@ export default function App() {
           shared={isShared}
           started={patternKey(pattern) !== UNTOUCHED}
           onEnter={() => goInside(true)}
+          onStyle={(id) => {
+            goInside(true);
+            startStyle(id);
+          }}
+          onMine={mine ? () => {
+            goInside(true);
+            backToMine();
+          } : undefined}
           onPlay={() => {
             goInside(true);
             void togglePlayback();
@@ -1577,7 +1794,7 @@ export default function App() {
           </h1>
           <nav className="pageTabs" aria-label="Pages">
             {PAGES.map(({ id, label }) => (
-              <button type="button" key={id} aria-current={page === id ? 'page' : undefined} onClick={() => goTo(id)}>
+              <button type="button" key={id} className={pageMuted[id] ? 'is-muted' : undefined} aria-current={page === id ? 'page' : undefined} aria-label={pageMuted[id] ? `${label}, muted` : undefined} onClick={() => goTo(id)}>
                 {label}
               </button>
             ))}
@@ -1591,17 +1808,6 @@ export default function App() {
             </button>
             <button type="button" className="key is-quiet wideOnly" onClick={() => setInfoOpen(true)} aria-label="How it works" title="How it works (?)">
               <CircleHelp size={17} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="key is-quiet hasText cueKey"
-              onClick={() => setCueOpen(true)}
-              aria-label={cueOn ? 'Headphone cue is on. Open cue settings' : 'Set up headphone cue'}
-              aria-haspopup="dialog"
-              aria-pressed={cueOn}
-            >
-              <Headphones size={17} aria-hidden="true" />
-              <span>Cue</span>
             </button>
             <button
               type="button"
@@ -1628,6 +1834,16 @@ export default function App() {
         )}
 
         <main className="stage">
+          {page === 'beat' && (
+            <BeatBar
+              bars={barsIn(pattern)}
+              currentBar={currentBar}
+              onSelectBar={handleSelectBar}
+              onStyles={() => setStylesOpen(true)}
+              muted={pattern.beatMuted}
+              onToggleMute={() => togglePageMute('beat')}
+            />
+          )}
           {page === 'beat' && (
             <Board
               // Names and notes of recordings live outside the pattern, so a change to one redraws the rows.
@@ -1659,8 +1875,11 @@ export default function App() {
               onSelect={selectLane}
               onAdd={addLane}
               onRecordSound={() => openRecorder('new layer')}
-              keysOpen={keysOpen}
-              onToggleKeys={() => (keysOpen ? closeKeys() : setKeysOpen(true))}
+              pageMuted={pattern.lanesMuted}
+              onTogglePageMute={() => togglePageMute('layers')}
+              keysOpen={keysOpen.layers}
+              onToggleKeys={() => toggleKeys('layers')}
+              onRepeat={changeRepeat}
               onDuplicate={duplicateLane}
               onDelete={deleteLane}
               onOpenPicker={openLanePicker}
@@ -1687,9 +1906,12 @@ export default function App() {
               down={keysDown}
               onPress={pressKey}
               onRelease={releaseKey}
-              recording={recording}
-              onRecord={() => void handleRecord()}
-              showKeys={hasKeyboard}
+              pageMuted={pattern.piano.muted}
+              onTogglePageMute={() => togglePageMute('piano')}
+              keysOpen={keysOpen.piano}
+              onToggleKeys={() => toggleKeys('piano')}
+              onRepeat={(span) => changeRepeat('piano', span)}
+              showKeys={hasKeyboard && !keysShown}
             />
           )}
           {page === 'pads' && (
@@ -1699,25 +1921,55 @@ export default function App() {
               pattern={pattern}
               recording={recording}
               showKeys={hasKeyboard}
+              muted={padsMuted}
+              onToggleMute={() => togglePageMute('pads')}
               onOpenPicker={(index, anchor) => openPicker({ page: 'pads', index }, anchor)}
               onRecordSound={(index) => openRecorder({ page: 'pads', index })}
             />
           )}
           {keysShown && (
-            <NoteKeys
-              name={getInstrument(lane.kind).name}
-              color={getInstrument(lane.kind).color}
+            <Keyboard
+              key={page}
+              kind={keysKind}
+              name={getInstrument(keysKind).name}
+              color={getInstrument(keysKind).color}
               keys={keyList}
-              firstKey={firstKey}
               down={keysDown}
-              octave={wideKeys ? null : keysOctave}
-              recording={recording}
+              style={playStyle}
+              onStyle={changePlayStyle}
+              onBend={(semitones) => engine.setBend(semitones)}
+              looper={looper}
+              hasNotes={(page === 'piano' ? pattern.piano.notes : (lane?.notes ?? [])).length > 0}
               showKeys={hasKeyboard}
-              onOctave={setKeysOctave}
-              onRecord={() => void handleRecord()}
+              roomy={roomyKeys}
               onPress={pressKey}
               onRelease={releaseKey}
-              onClose={closeKeys}
+              onClose={() => toggleKeys(page === 'piano' ? 'piano' : 'layers')}
+            />
+          )}
+          {masterOpen && (
+            <MasterPanel
+              pattern={pattern}
+              heads={heads}
+              followDraft={cueOn}
+              solo={solo}
+              onSolo={setSolo}
+              onMutePage={togglePageMute}
+              padsMuted={padsMuted}
+              onMute={(which, index) => {
+                if (which === 'beat') handleToggleRowMute(index);
+                else if (which === 'layers') toggleLaneMute(index);
+                else togglePageMute('piano');
+              }}
+              onLevel={(which, index, level) => {
+                if (which === 'beat') applyPattern((current) => withRowLevel(current, index, level), { history: false });
+                else if (which === 'layers') editLane(index, (current) => withLevel(current, level), true);
+                else editPiano((current) => withLevel(current, level), true);
+              }}
+              onGestureStart={beginGesture}
+              onGestureEnd={releaseGesture}
+              onOpen={openFromMaster}
+              onHide={() => setMasterOpen(false)}
             />
           )}
           {countIn !== null && <CountIn left={countIn} label="Recording starts" />}
@@ -1763,8 +2015,19 @@ export default function App() {
                   <Play size={19} fill="currentColor" stroke="none" aria-hidden="true" />
                 )}
               </button>
-              <button type="button" className="key" onClick={stopSequencer} aria-label="Stop and rewind" title="Stop and rewind">
+              <button type="button" className="key stopKey" onClick={stopSequencer} aria-label="Stop and rewind" title="Stop and rewind">
                 <Square size={13} fill="currentColor" stroke="none" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={`key hasText cueKey ${cueOn ? 'is-live' : ''}`}
+                onClick={toggleCue}
+                aria-pressed={cueOn}
+                aria-label="Headphone cue"
+                title={cueOn ? 'Back to one mix for everyone' : 'Work in your headphones while the room keeps playing'}
+              >
+                <Headphones size={17} aria-hidden="true" />
+                <span>Cue</span>
               </button>
               <button
                 type="button"
@@ -1785,7 +2048,7 @@ export default function App() {
               ) : (
                 <button
                   type="button"
-                  className="key hasText"
+                  className="key hasText shuffleKey"
                   onClick={handleShuffle}
                   aria-label="Shuffle"
                   title={page === 'piano' ? 'New chords and a tune in your key' : page === 'layers' ? 'New chords in your key' : 'New beat with your sounds'}
@@ -1799,9 +2062,10 @@ export default function App() {
               pattern={pattern}
               live={cue.live}
               heads={heads}
-              currentBar={page === 'beat' ? currentBar : null}
               muted={muted}
-              onSelectBar={handleSelectBar}
+              soloing={solo !== null}
+              open={masterOpen}
+              onToggle={() => setMasterOpen(!masterOpen)}
             />
             <div className="panelTabs" role="group" aria-label="Controls">
               <button type="button" className="key hasText" aria-expanded={panel === 'sound'} onClick={() => showPanel(panel === 'sound' ? null : 'sound')}>
@@ -1856,6 +2120,7 @@ export default function App() {
           }}
           onDownload={() => void handleDownload()}
           onImport={() => fileInputRef.current?.click()}
+          onMine={mine ? backToMine : undefined}
           isFullscreen={isFullscreen}
           onFullscreen={() => void toggleFullscreen()}
           onOpenCue={() => {
@@ -1870,6 +2135,8 @@ export default function App() {
           onClose={closeTools}
         />
       )}
+
+      {stylesOpen && <StyleDialog onPick={startStyle} onClose={() => setStylesOpen(false)} />}
 
       {cueOpen && <CuePanel cue={cue} onTest={handleCueTest} onClose={closeCue} />}
 

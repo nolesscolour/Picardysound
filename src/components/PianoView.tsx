@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
+import { ChevronDown, ChevronUp, ChevronsUpDown, KeyboardMusic } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { midiToName } from '../audio/theory';
 import { getInstrument, noteFor, type InstrumentKind } from '../data/instruments';
@@ -6,13 +6,15 @@ import { useEvent } from '../hooks/useEvent';
 import { drawnSpan, settle, useTimeline, type View } from '../hooks/useTimeline';
 import type { HeadStore } from '../lib/heads';
 import { NOTE_KEYS } from '../lib/keys';
-import { SHORTEST, addNote, freeSpan, homePitch, lengthLabel, levelNote, removeNote, stretchEnd, stretchStart, toFine, type HeldNote } from '../lib/lanes';
+import { SHORTEST, addNote, freeSpan, homePitch, lengthLabel, levelNote, markNote, removeNote, spanOf, stretchEnd, stretchStart, toFine, type HeldNote } from '../lib/lanes';
 import { LEVEL_MAX, LEVEL_REST, dragLevel, levelOf, withLevel } from '../lib/level';
 import { findNote, inKey, lineOf, movePianoNote, pianoRows, removePianoNote, rowOf, withLine, type Feel, type Piano, type PianoNoteId } from '../lib/piano';
 import { SWIPE_START } from '../lib/swipe';
 import { stepsIn, type PatternSnapshot } from '../lib/state';
 import { useFeel } from './Board';
-import { NoteBar, Ruler, SnapAndZoom, gridStyle } from './Timeline';
+import { repeats } from './LanesView';
+import { PageMute } from './PageMute';
+import { NoteBar, RepeatKey, Ruler, SnapAndZoom, gridStyle } from './Timeline';
 
 interface PianoViewProps {
   pattern: PatternSnapshot;
@@ -35,8 +37,12 @@ interface PianoViewProps {
   down: ReadonlySet<number>;
   onPress: (finger: string, offset: number) => void;
   onRelease: (finger: string) => void;
-  recording: boolean;
-  onRecord: () => void;
+  pageMuted: boolean;
+  onTogglePageMute: () => void;
+  keysOpen: boolean;
+  onToggleKeys: () => void;
+  /** Choose how soon the piano starts again. */
+  onRepeat: (span: number) => void;
   /** The computer's own keyboard plays too, so show its letters. */
   showKeys: boolean;
 }
@@ -97,6 +103,8 @@ const PianoKeys = memo(function PianoKeys({ rows, kind, home, down, showKeys, on
 
 interface NotesProps {
   piano: Piano;
+  /** Steps in the whole loop. */
+  loop: number;
   feel: Feel;
   view: View;
   /** Row of each note, top row first. */
@@ -108,9 +116,23 @@ interface NotesProps {
   onRemove: (id: PianoNoteId) => void;
 }
 
-const PianoNotes = memo(function PianoNotes({ piano, feel, view, places, selected, levelMode, onKey, onSelect, onRemove }: NotesProps) {
+const PianoNotes = memo(function PianoNotes({ piano, loop, feel, view, places, selected, levelMode, onKey, onSelect, onRemove }: NotesProps) {
   const inst = getInstrument(piano.kind);
-  return piano.notes.map((note, index) => {
+  const copies = repeats(spanOf(piano, loop), loop).flatMap((at) =>
+    piano.notes.map((note, index) => (
+      <span
+        key={`${at}-${index}`}
+        className="held is-copy"
+        aria-hidden="true"
+        data-note={note.start}
+        data-start={at + note.start}
+        data-end={at + note.start + note.length}
+        data-offset={note.offset}
+        style={{ left: `${((at + note.start - view.from) / view.visible) * 100}%`, width: `${(note.length / view.visible) * 100}%`, '--place': places[index] } as CSSProperties}
+      />
+    )),
+  );
+  const notes = piano.notes.map((note, index) => {
     // The note you hear, which the scale may have moved.
     const name = noteFor(inst, inKey(feel, piano.kind, note.offset));
     const level = levelOf(note);
@@ -121,7 +143,8 @@ const PianoNotes = memo(function PianoNotes({ piano, feel, view, places, selecte
         type="button"
         // Keyed by order: the element under a finger must stay in the page, or Safari stops reporting that finger.
         key={index}
-        className={`held ${isSelected ? 'is-selected' : ''} ${showLevel ? 'has-level' : ''}`}
+        className={`held ${isSelected ? 'is-selected' : ''} ${showLevel ? 'has-level' : ''} ${note.glide ? 'is-glide' : ''} ${note.tied ? 'is-tied' : ''}`}
+        data-note={note.start}
         data-start={note.start}
         data-end={note.start + note.length}
         data-offset={note.offset}
@@ -144,6 +167,12 @@ const PianoNotes = memo(function PianoNotes({ piano, feel, view, places, selecte
       </button>
     );
   });
+  return (
+    <>
+      {notes}
+      {copies}
+    </>
+  );
 });
 
 /** A piano roll: every pitch has its own row, so notes can overlap and stack into chords. */
@@ -164,12 +193,17 @@ export function PianoView({
   down,
   onPress,
   onRelease,
-  recording,
-  onRecord,
+  pageMuted,
+  onTogglePageMute,
+  keysOpen,
+  onToggleKeys,
+  onRepeat,
   showKeys,
 }: PianoViewProps) {
   const { piano } = pattern;
   const loop = stepsIn(pattern);
+  /** Steps after which the piano starts again. */
+  const own = spanOf(piano, loop);
   const feel = useFeel(pattern);
   const inst = getInstrument(piano.kind);
   const rows = useMemo(() => pianoRows(feel, piano.kind), [feel, piano.kind]);
@@ -233,14 +267,16 @@ export function PianoView({
     if (touch) (event.target as Element).releasePointerCapture?.(pointerId);
     const box = track.getBoundingClientRect();
     const stepWidth = box.width / visible;
-    const stepAt = (x: number) => from + (x - box.left) / stepWidth;
+    // Every repeat is the same notes, so you can work on whichever one is under your finger.
+    const repeat = Math.max(0, Math.floor((from + (startX - box.left) / stepWidth) / own)) * own;
+    const stepAt = (x: number) => from + (x - box.left) / stepWidth - repeat;
     // Read afresh each time, because the grid may scroll under the finger.
     const rowAt = (y: number) => Math.max(0, Math.min(rows.length - 1, Math.floor((y - track.getBoundingClientRect().top) / rowHeight)));
     const pressed = stepAt(startX);
     const startRow = rowAt(startY);
 
     const element = (event.target as Element).closest<HTMLElement>('.held');
-    let note = element ? findNote(piano, { start: Number(element.dataset.start), offset: Number(element.dataset.offset) }) : null;
+    let note = element ? findNote(piano, { start: Number(element.dataset.note), offset: Number(element.dataset.offset) }) : null;
     // The chosen note's ends can also be caught from just outside it, which is what makes a short one easy to stretch.
     if (!note) {
       const chosen = findNote(piano, selection);
@@ -266,7 +302,7 @@ export function PianoView({
       grab = pressed - (mode === 'end' ? end : note.start);
     } else {
       const offset = rows[startRow];
-      const gap = freeSpan(lineOf(piano, offset), Math.min(loop, Math.max(0, pressed)), loop);
+      const gap = freeSpan(lineOf(piano, offset), Math.min(own, Math.max(0, pressed)), own);
       if (gap.to - gap.from < SHORTEST) {
         onGestureEnd();
         return;
@@ -275,7 +311,7 @@ export function PianoView({
       id = { start: Math.max(gap.from, Math.min(wanted, gap.to - SHORTEST)), offset };
       first = gap.from;
       const { start } = id;
-      onEdit((current) => withLine(current, offset, (line) => addNote(line, start, grid ?? SHORTEST, loop)), true);
+      onEdit((current) => withLine(current, offset, (line) => addNote(line, start, grid ?? SHORTEST, own)), true);
       mode = 'draw';
     }
     const chosenRow = note ? rowOf(rows, feel, piano.kind, note.offset) : startRow;
@@ -319,7 +355,7 @@ export function PianoView({
           let landed = start;
           const next = withLine(current, offset, (line) => {
             const without = removeNote(line, start);
-            const drawn = addNote(without, span.start, span.length, loop);
+            const drawn = addNote(without, span.start, span.length, own);
             if (drawn === without) return line;
             landed = span.start;
             return drawn;
@@ -327,12 +363,12 @@ export function PianoView({
           return [next, { start: landed, offset }];
         });
       } else if (mode === 'end') {
-        onEdit((current) => withLine(current, offset, (line) => stretchEnd(line, start, settle(at - grab, grid), loop)), true);
+        onEdit((current) => withLine(current, offset, (line) => stretchEnd(line, start, settle(at - grab, grid), own)), true);
       } else if (mode === 'start') {
         follow((current) => {
           let landed = start;
           const next = withLine(current, offset, (line) => {
-            const [changed, where] = stretchStart(line, start, settle(at - grab, grid), loop);
+            const [changed, where] = stretchStart(line, start, settle(at - grab, grid), own);
             landed = where;
             return changed;
           });
@@ -347,7 +383,7 @@ export function PianoView({
         const row = Math.max(0, Math.min(rows.length - 1, chosenRow + rowAt(move.clientY) - startRow));
         // On its own row it keeps the tuning it was given, even one outside the scale.
         const pitch = row === chosenRow && note ? note.offset : rows[row];
-        follow((current) => movePianoNote(current, { start, offset }, sideways ? settle(at - grab, grid) : start, pitch, loop));
+        follow((current) => movePianoNote(current, { start, offset }, sideways ? settle(at - grab, grid) : start, pitch, own));
         // Carrying a note to the edge brings more rows into view.
         const scroller = scrollRef.current;
         if (scroller) {
@@ -364,7 +400,7 @@ export function PianoView({
       window.removeEventListener('pointercancel', finish);
       fingersRef.current.delete(pointerId);
       // A plain press leaves one beat, which is easy to see and to grab.
-      if (mode === 'draw' && !moved) onEdit((current) => withLine(current, id.offset, (line) => stretchEnd(line, id.start, id.start + 4, loop)), true);
+      if (mode === 'draw' && !moved) onEdit((current) => withLine(current, id.offset, (line) => stretchEnd(line, id.start, id.start + 4, own)), true);
       onAudition(pointerId, null);
       onGestureEnd();
     };
@@ -392,7 +428,7 @@ export function PianoView({
     event.preventDefault();
     const direction = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : -1;
     if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      onEdit((current) => withLine(current, note.offset, (line) => stretchEnd(line, note.start, note.start + note.length + direction * nudge, loop)));
+      onEdit((current) => withLine(current, note.offset, (line) => stretchEnd(line, note.start, note.start + note.length + direction * nudge, own)));
       return;
     }
     const upright = event.key === 'ArrowUp' || event.key === 'ArrowDown';
@@ -400,8 +436,8 @@ export function PianoView({
     const offset = upright ? (rows[row - direction] ?? note.offset) : note.offset;
     const start = upright ? note.start : note.start + direction * nudge;
     refocusRef.current = true;
-    onSelect(movePianoNote(piano, note, start, offset, loop)[1]);
-    onEdit((current) => movePianoNote(current, note, start, offset, loop)[0]);
+    onSelect(movePianoNote(piano, note, start, offset, own)[1]);
+    onEdit((current) => movePianoNote(current, note, start, offset, own)[0]);
   });
 
   const chosen = findNote(piano, selection);
@@ -421,7 +457,7 @@ export function PianoView({
           <NoteBar
             length={chosen?.length ?? null}
             onStretch={(direction) =>
-              chosen && onEdit((current) => withLine(current, chosen.offset, (line) => stretchEnd(line, chosen.start, chosen.start + chosen.length + direction * nudge, loop)))
+              chosen && onEdit((current) => withLine(current, chosen.offset, (line) => stretchEnd(line, chosen.start, chosen.start + chosen.length + direction * nudge, own)))
             }
             volumeLabel={chosen ? 'Volume' : 'Piano volume'}
             level={levelOf(chosen ?? piano)}
@@ -429,17 +465,21 @@ export function PianoView({
             onLevel={(level) =>
               onEdit((current) => (chosen ? withLine(current, chosen.offset, (line) => levelNote(line, chosen.start, level)) : withLevel(current, level)), true)
             }
+            glide={chosen?.glide === true}
+            onGlide={() => chosen && onEdit((current) => withLine(current, chosen.offset, (line) => markNote(line, chosen.start, chosen.glide ? {} : { glide: true })))}
             onRemove={() => chosen && remove(chosen)}
             onGestureStart={onGestureStart}
             onGestureEnd={onGestureEnd}
           />
         )}
         <div className="laneExtras">
-          <button type="button" className="key hasText recordKey" aria-pressed={recording} aria-label={recording ? 'Stop recording' : 'Record piano'} title="Write what you play on the keys" onClick={onRecord}>
-            <i aria-hidden="true" />
-            <span>{recording ? 'Stop' : 'Record'}</span>
-          </button>
+          <RepeatKey span={own} onChange={onRepeat} />
           <SnapAndZoom timeline={timeline} snapOn={snapOn} onToggleSnap={onToggleSnap} around={chosen ? chosen.start + chosen.length / 2 : from + visible / 2} />
+          <button type="button" className="key hasText keysKey" aria-pressed={keysOpen} aria-label="Keyboard" onClick={onToggleKeys} title="Play and record">
+            <KeyboardMusic size={18} aria-hidden="true" />
+            <span>Keys</span>
+          </button>
+          <PageMute name="Piano" muted={pageMuted} onToggle={onTogglePageMute} />
           <div className="zoomKeys octaveKeys" role="group" aria-label="Octave">
             <button type="button" className="key" aria-label="Lower notes" title="Down an octave" onClick={() => shiftOctave(-1)}>
               <ChevronDown size={18} aria-hidden="true" />
@@ -458,7 +498,8 @@ export function PianoView({
           {lines.map((name, row) => (
             <b key={rows[row]} className={name} aria-hidden="true" />
           ))}
-          <PianoNotes piano={piano} feel={feel} view={view} places={places} selected={selection} levelMode={levelMode} onKey={handleNoteKey} onSelect={onSelect} onRemove={remove} />
+          <PianoNotes piano={piano} loop={loop} feel={feel} view={view} places={places} selected={selection} levelMode={levelMode} onKey={handleNoteKey} onSelect={onSelect} onRemove={remove} />
+          {own < loop && <span className="repeatEdge" style={{ left: `${((own - from) / visible) * 100}%` }} aria-hidden="true" />}
           <div className="laneHead" ref={headRef} hidden />
         </div>
       </div>

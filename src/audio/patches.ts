@@ -145,7 +145,7 @@ export const PATCHES: Record<PatchKind, Patch> = {
   brass: { tones: [{ wave: 'sawtooth', gain: 0.45, copies: 3, spread: 10 }], filter: { from: 2.2, to: 7, time: 0.07, q: 1, low: 400, high: 4600 }, attack: 0.022, decay: 0.2, rest: 0.72, release: 0.1 },
   flute: { tones: [{ wave: 'sine', gain: 0.62 }, { wave: 'triangle', gain: 0.18 }, { wave: 'sine', gain: 0.1, ratio: 2 }], noises: [{ gain: 0.05, type: 'bandpass', freq: 2600, q: 0.7 }], attack: 0.05, decay: 0.14, rest: 0.8, release: 0.14, vibrato: { rate: 4.9, cents: 9, after: 0.3 } },
   vox: { tones: [{ wave: 'sawtooth', gain: 0.6, copies: 2, spread: 11 }], noises: [{ gain: 0.05, type: 'bandpass', freq: 3000, decay: 0.03 }], vowel: [[760, 7, 1], [1220, 9, 0.62], [2650, 9, 0.26]], drop: { from: 0.94, time: 0.05 }, attack: 0.014, decay: 0.2, rest: 0.62, release: 0.09, vibrato: { rate: 5.4, cents: 12, after: 0.2 } },
-  choir: { tones: [{ wave: 'sawtooth', gain: 0.5, copies: 4, spread: 19 }], noises: [{ gain: 0.02, type: 'bandpass', freq: 2400 }], vowel: [[430, 5, 1], [860, 6, 0.6], [2500, 7, 0.18]], attack: 0.24, decay: 0.4, rest: 0.85, release: 0.7, vibrato: { rate: 4.7, cents: 8 } },
+  choir: { tones: [{ wave: 'sawtooth', gain: 0.5, copies: 3, spread: 17 }], noises: [{ gain: 0.02, type: 'bandpass', freq: 2400 }], vowel: [[430, 5, 1], [860, 6, 0.6], [2500, 7, 0.18]], attack: 0.24, decay: 0.4, rest: 0.85, release: 0.7, vibrato: { rate: 4.7, cents: 8 } },
 
   /* ------------------------------ pads & texture ----------------------------- */
   strings: { tones: [{ wave: 'sawtooth', gain: 0.5, copies: 4, spread: 13 }], filter: { from: 4, to: 6.5, time: 0.6, low: 700, high: 4200 }, attack: 0.16, decay: 0.4, rest: 0.85, release: 0.5, vibrato: { rate: 5.2, cents: 6 } },

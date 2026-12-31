@@ -1,6 +1,6 @@
 # Picardysound — Pocket groovebox
 
-Picardysound is a small, warm, tactile groovebox that lives in the browser: paint a beat on tiles, hold long sounds under it, play sixteen pads on top, and share the loop as a link. Loops run 1, 2 or 4 bars with eighteen sounds. Everything is synthesised in the browser with the native Web Audio API.
+Picardysound is a small, warm, tactile groovebox that lives in the browser: paint a beat on tiles, hold long sounds under it, play sixteen pads on top, and share the loop as a link. Loops run 1, 2 or 4 bars with 66 sounds, at 40 to 300 BPM. Everything is synthesised in the browser with the native Web Audio API.
 
 ## Run it
 
@@ -30,7 +30,13 @@ npm test          # unit tests (Vitest)
 
 **Your own sounds.** Press the microphone on Pads or Layers, or Record a sound in any sound menu. Takes run up to 8 seconds. Silence is trimmed and the note is found, so a hum plays in key on tiles, layers, pads and keys. Trim it by hand, reverse it, or change Tone, Fade out, Grit and its note. There are eight slots, and they stay on the device. A shared loop uses a built-in sound in their place.
 
-**Keys.** On Layers, press Keys for a small keyboard that plays the chosen layer, several notes at once. With a scale set it only shows notes that fit. Record writes what you hold onto the lines, and chords spread over extra layers.
+**Keys and loop recording.** Open Keys on Layers or Piano for a full keyboard. Press Record, wait for four beats and play: how long you hold a key is how long the note lasts. Press Loop it, and the take repeats at the shortest clean length that holds it (1, 2 or 4 beats, or 1, 2 or 4 bars), with the blank space cut off. The strip above the keys shows where it will loop as you play. Keep playing to add to it, then press Done. If nothing else is sounding, your first note becomes beat 1. Over a beat, notes stay where you heard them. Sustain, Slide, Chords and Easy keys change how the keys play, and the strip on the left bends what you hold (bends are heard, not recorded). Dimmed keys are outside your scale and play the note beside them.
+
+**Repeats.** A layer, or the piano, can start again sooner than the loop. Its first round is solid and the repeats are faint, and you can edit any of them. The ⟲ key changes the length.
+
+**Styles.** On the home page and on Beat. Each of the nine loads a whole loop: beat, layers, a tune, tempo and scale. Undo brings yours back. The sound menu can be narrowed to the same styles.
+
+**Master.** Press the picture of your loop beside the play button. It lists everything by page with volume, mute and solo, and a name takes you to it. Solo is for listening and isn't saved. Each page also has its own Mute.
 
 **MIDI keyboards.** Tools, then MIDI keyboard. It plays the chosen layer on Layers, the piano on Piano, the chosen row on Beat, and notes 36 to 51 play the pads. Works in Chrome, Edge and desktop Firefox. Safari doesn't support MIDI on Mac, iPhone or iPad.
 
@@ -38,7 +44,7 @@ npm test          # unit tests (Vitest)
 
 **Effects panel.** Hold a Loop key to repeat a moment; let go and the beat carries on where it would have been. Hold Echo, Space, No bass, Grit, Swirl, Chop, Wobble, Pump, Build or Brake. Amount sets their strength and Keep on latches them. None of it is saved into the loop.
 
-**Headphone cue.** Hear your edits before the room does, using two outputs or a DJ splitter cable. Drop swaps them in on the next bar. Two outputs need Safari 18.4+, or desktop Chrome, Edge or Firefox.
+**Headphone cue.** The Cue key sits beside Play. It asks which outputs to use the first time, and after that one press turns it on or off. Hear your edits before the room does, using two outputs or a DJ splitter cable. Drop swaps them in on the next bar. Two outputs need Safari 18.4+, or desktop Chrome, Edge or Firefox.
 
 **Files.** Tools, then Download loop, saves one `.picardy` file with your tiles, layers, pads and recordings. Import loop opens it on any device. Only files made by Picardysound open; edited or damaged ones are refused. Importing never replaces your own recordings, and Undo brings your last loop back.
 
@@ -74,7 +80,7 @@ The app always fits the window. Press Hide controls, or swipe that bar down, and
 - **Held notes:** `src/audio/lanePlayer.ts` compares what each layer should hold with what is sounding, once per step, so edits work mid-note.
 - **Recordings:** `src/audio/recorder.ts` takes the sound, `src/audio/sampleMaths.ts` trims, finds the note and renders the shape, and `src/lib/recordings.ts` keeps them in IndexedDB.
 - **Smoothness:** the playhead lives outside React (`src/lib/heads.ts`), so playing never redraws the app.
-- **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 6; links from versions 2 to 5 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
+- **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 7; links from versions 2 to 6 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
 - **PWA:** installable manifest, generated service worker precaching the app shell and assets for offline use, app icons and favicon.
 - **Accessibility:** native buttons with `aria-pressed` state and descriptive tile labels, roving tab index, visible focus rings, labelled sliders with value text, live pitch readouts and toasts, focus-trapped dialogs (field guide, drawer, picker, row inspector relationship), `Esc` handling with focus restoration, and reduced-motion support.
 
@@ -83,4 +89,4 @@ The app always fits the window. Press Hide controls, or swipe that bar down, and
 ## Notes
 
 - The app needs a user gesture before audio can start. The first click, tap or key press anywhere unlocks it.
-- Nothing leaves the browser: storage is local, and share links keep the pattern in the URL fragment (`#p=…`). A visit with a shared link loads that loop, shows a confirmation toast, strips the fragment, and saves the loop locally; a damaged link leaves your saved loop untouched and says so.
+- Nothing leaves the browser: storage is local, and share links keep the pattern in the URL fragment (`#p=…`). A visit with a shared link loads that loop and strips the fragment. Your own loop is put aside first, and Back to my loop returns it; a damaged link leaves your saved loop untouched and says so.

@@ -1,6 +1,6 @@
 import { clamp } from '../audio/theory';
 import { PITCH_RANGE, getInstrument, noteFor, type InstrumentKind } from '../data/instruments';
-import { CHORD_MAX, LANES, NOTE_RANGE, SHORTEST, addNote, freeSpan, homePitch, markNote, spanOf, stretchEnd, toFine, tuneNote, type HeldNote, type Lane } from './lanes';
+import { CHORD_MAX, LANES, NOTE_RANGE, SHORTEST, addNote, freeSpan, homePitch, markNote, spanOf, stretchEnd, toFine, tuneNote, type Lane } from './lanes';
 import { resolveKind, type Feel } from './layers';
 import { stepsIn, type PatternSnapshot } from './state';
 
@@ -57,11 +57,8 @@ interface Played {
   length: number;
   /** Tuning of the sound itself. */
   offset: number;
-  glide?: boolean;
-  tied?: boolean;
+  glide?: true;
 }
-
-const marks = ({ glide, tied }: Played): Pick<HeldNote, 'glide' | 'tied'> => (tied ? { tied: true } : glide ? { glide: true } : {});
 
 function place(lanes: Lane[], index: number, played: Played, loop: number): Lane[] {
   const { start, length, offset } = played;
@@ -107,7 +104,7 @@ function place(lanes: Lane[], index: number, played: Played, loop: number): Lane
     return edit(i, () => ({ ...lane, notes: lane.notes.map((note) => (note === same ? next : note)) }));
   }
   const free = reaches.find((i) => !overlaps(lanes[i], start, length));
-  const write = (lane: Lane) => markNote(tuneNote(addNote(lane, start, length, loop), start, clamp(offset - lane.pitch, -NOTE_RANGE, NOTE_RANGE)), start, marks(played));
+  const write = (lane: Lane) => markNote(tuneNote(addNote(lane, start, length, loop), start, clamp(offset - lane.pitch, -NOTE_RANGE, NOTE_RANGE)), start, played.glide ? { glide: true } : {});
   if (free !== undefined) return edit(free, write);
   // A note held under others needs a line of its own.
   if (lanes.length < LANES) return [...lanes, write({ ...(span ? { span } : {}), kind, pitch: lanes[index].pitch, muted: false, notes: [] })];
@@ -123,8 +120,26 @@ export function recordHeld(pattern: PatternSnapshot, index: number, start: numbe
   const from = Math.min(toFine(start % loop), loop - SHORTEST);
   const total = Math.max(SHORTEST, Math.min(toFine(length), loop));
   const first = Math.min(total, loop - from);
-  let lanes = place(pattern.lanes, index, { start: from, length: first, offset, glide }, loop);
-  // Held across the end: the rest belongs at the top, carrying on without being struck again.
-  if (total - first >= SHORTEST) lanes = place(lanes, index, { start: 0, length: total - first, offset, tied: true }, loop);
-  return { ...pattern, lanes };
+  const lanes = place(pattern.lanes, index, { start: from, length: first, offset, glide }, loop);
+  const rest = total - first;
+  if (rest < SHORTEST) return { ...pattern, lanes };
+  // Held across the end: the rest belongs at the top of the same line, carrying on without being struck
+  // again. If something is there already, the note simply ends with the loop.
+  const host = lanes.findIndex(
+    (item) =>
+      item.kind === lane.kind &&
+      (item.notes[0]?.start === 0 ? item.notes[0].tied : !overlaps(item, 0, rest)) &&
+      item.notes.some((note) => note.start + note.length === loop && [0, ...(note.chord ?? [])].some((up) => item.pitch + note.offset + up === offset)),
+  );
+  if (host === -1) return { ...pattern, lanes };
+  const carry = (item: Lane) => {
+    const top = item.notes[0];
+    if (top?.start !== 0) return begin(item);
+    const up = offset - item.pitch - top.offset;
+    const chord = top.chord ?? [];
+    // The rest of the same chord came over the join before it.
+    return up === 0 || chord.includes(up) || chord.length >= CHORD_MAX ? item : markNote(item, 0, { tied: true, chord: [...chord, up].sort((a, b) => a - b) });
+  };
+  const begin = (item: Lane) => markNote(tuneNote(addNote(item, 0, rest, loop), 0, offset - item.pitch), 0, { tied: true });
+  return { ...pattern, lanes: lanes.map((item, i) => (i === host ? carry(item) : item)) };
 }

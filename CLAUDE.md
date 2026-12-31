@@ -1,6 +1,6 @@
 # Picardysound — working notes for Claude
 
-Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, up to 16 layers of held notes under it, 16 tunable pads, 18 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a dark console UI, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
+Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, up to 16 layers of held notes under it, 16 tunable pads, 66 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a dark console UI, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
 
 ## Commands
 
@@ -26,12 +26,17 @@ No linter is configured. `npm run build` is the type-check gate.
 - `src/components/Panel.tsx`: `SoundPanel` and `FxPanel`. Tune follows whatever is selected on the page (`tuneTarget` in `App.tsx`).
 - `src/components/Slider.tsx`: the only level control. Pressing never changes a value, only dragging does. Don't bring back knobs or jump-to-press sliders; the owner found them easy to mis-hit.
 - `src/components/SoundBar.tsx`: selected sound, note and mute where rows have no room for them.
-- `src/components/LoopScreen.tsx`: loop overview in the dock. Bars are buttons on the Beat page.
+- `src/components/LoopScreen.tsx`: loop overview in the dock, and the button that opens Master.
+- `src/components/MasterPanel.tsx`: everything in the loop, by page. Solo lives in `App.tsx`, is never saved, and works by handing the sequencer `withSolo(pattern)`.
+- `src/components/BeatBar.tsx`: Styles, which bar you're editing, and the page mute. `PageMute.tsx` is shared by every page.
+- `src/components/Keyboard.tsx`, `lib/keyboard.ts`: the full keyboard on Layers and Piano. `hooks/useLooper.ts`, `lib/looper.ts`, `components/TakeStrip.tsx`: recording into a loop.
+- `src/lib/mine.ts`: keeps your own loop aside when a shared link opens.
 - `src/components/InstrumentPicker.tsx`: sound menu for a row, layer or pad (bottom sheet at 620px and under).
 - `src/components/ToolsDrawer.tsx`, `InfoModal.tsx`, `CuePanel.tsx`, `CueStrip.tsx`: dialogs and cue.
 - `src/hooks/useTileGestures.ts`: tap, paint, erase and tune on tiles.
-- `src/data/instruments.ts` — 18 voices across `house` (kick, clap, hat, ohat, acid, organ, stab), `synth` (kalimba, bells, piano, guitar, pad, breath, drone, bass), `texture` (rain, shaker, rim). `ROWS = 10`, `DEFAULT_ROW_INSTRUMENTS = [kick, clap, hat, acid, organ, stab, kalimba, piano, rain, shaker]`, `DEFAULT_BPM = 106`, `PITCH_RANGE = 12`. Pitched voices use semitones; noise/texture voices treat offsets as filter-cutoff/tone steps.
-- `src/data/shuffle.ts` — instrument-aware shuffle generator (`stepsFor(kind)`), `generateShuffleSteps`, `patternFromShuffle`, `SHUFFLE_TEMPOS = [88, 96, 102, 106, 112, 118, 122]`. Shuffle keeps row voices, clears mutes + tuning, replaces tiles.
+- `src/data/instruments.ts`: 66 sounds. The first 18 (`ClassicKind`) have a hand-written voice each in `engine.ts`; the rest (`PatchKind`) are recipes in `src/audio/patches.ts`, all played by `voicePatch`. Order is the share format: append only. New drums are `pitched: false`, so the scale never retunes them. `genres` feeds the style chips in the sound menu.
+- `src/data/shuffle.ts`: instrument-aware shuffle. `partOf` maps newer sounds to the older one that plays the same part (the sequencer uses it for accents too). Shuffle keeps sounds, tempo and layers.
+- `src/data/styles.ts`: nine whole loops, one per genre, as text. The tests check every note is in its scale and nothing was dropped.
 - `src/audio/engine.ts` — Web Audio graph and all 18 procedural voices; `trigger(kind, offset, when, stepDur, velocity)` and `triggerPreview(kind, offset, stepDur, velocity)` take `InstrumentKind`, not row index. Previews are rate-limited/deduped. Reverb bus → compressor → master gain → analyser.
 - `src/audio/theory.ts` — `clamp`, `midiToFreq`, `midiToName`, `formatHz`, `formatSigned`.
 - `src/hooks/useSequencer.ts` — look-ahead scheduler (worker ticker from `lib/ticker.ts` + AudioContext clock) and a playhead store; skips `rowMuted` rows, resolves the instrument per row from `pattern.rowInstruments`.
@@ -42,12 +47,12 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## State & share invariants (`src/lib/state.ts`)
 
-- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], rowLevel: number[10], cellLevel: (number|null)[10][16×bars], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16), piano: Piano }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
+- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], beatMuted, lanesMuted, rowLevel: number[10], cellLevel: (number|null)[10][16×bars], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16), piano: Piano }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
 - Key, scale and chord apply at play time in `resolveNote` (`lib/layers.ts`, theory in `audio/harmony.ts`); stored offsets are never rewritten. Show and play notes through `resolveNote`, not raw offsets. The kick ignores the scale.
 - `AppState` adds `volume` (default `0.68`) and `hoverSound` (default `true`).
 - `STORAGE_KEY = 'picardy-state-v3'`, falling back to `LEGACY_STORAGE_KEY = 'grooveby-state-v2'` on read. Missing feel fields load as straight swing and scale `free`, so old loops sound unchanged; autosave writes the whole `AppState` via effect in `App.tsx`.
-- BPM bounds `BPM_MIN = 50`, `BPM_MAX = 128`; out-of-range values clamp.
-- Share codec version `6`; versions 2 to 5 still decode (tests hold real old links). Byte layout: `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, level, noteCount (2), (start×32 (2), length×32 (2), offset+12, level)×n)×laneCount, rowLevel×10, cellLevelCount (2), (row, step, level)×n, piano]` (the piano block is at the end; see `encodeShare`). An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
+- BPM bounds `BPM_MIN = 40`, `BPM_MAX = 300`; out-of-range values clamp.
+- Share codec version `7`; versions 2 to 6 still decode (tests hold real old links). Byte layout (version 7: bpm is two bytes, page mutes follow bars, lanes and piano carry a repeat length, notes carry marks and chords; `encodeShare` is the reference, this is version 5 plus the piano): `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, level, noteCount (2), (start×32 (2), length×32 (2), offset+12, level)×n)×laneCount, rowLevel×10, cellLevelCount (2), (row, step, level)×n, piano]` (the piano block is at the end; see `encodeShare`). An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
 - Deliberately removed from v1: focus timer/session, presets, chime, `formatCountdown`, `useFocusTimer`, `presets.ts`, `MobileDeck`, left tool rail. `coerceAppState` ignores legacy `presetId`/`durationMin`. Do not reintroduce them; tests assert their absence.
 - Share links are origin-relative (`window.location.origin + pathname + search + #p=…`).
 
@@ -90,6 +95,21 @@ No linter is configured. `npm run build` is the type-check gate.
 - Drags keep the finger's distance from the edge it caught. Don't snap an edge to the finger.
 - The Layers bar keeps its height when a note is chosen, or the lines move under the finger.
 
+## Repeats, chords and slides
+
+- `span` on a lane or the piano is how soon it starts again, in steps. Missing means the whole loop. It is always one of `SPANS`, which divide each other, so nothing drifts apart. Pass `spanOf(item, loop)`, not the loop length, to every rule in `lib/lanes.ts`.
+- `HeldNote.chord` holds more notes in one block, in semitones from it. `glide` slides in from the note before (`noteBefore`, which wraps round the loop). `tied` carries on a note that crossed the end, so it isn't struck again.
+- Repeats are drawn as `.held.is-copy`. `data-note` is the real start; `data-start` is where it is on screen.
+- Slides and the bend strip work through `detune`: `tone()` hands every oscillator's to `bendable` while a held voice is built.
+
+## Looper
+
+- Stages: `idle`, `count`, `take` (length not decided), `adding` (goes round, everything played joins).
+- `spanFor` picks the shortest clean length that holds the take, measured from its first note. This is the point of the feature: the owner's complaint was loops with blank space.
+- With nothing else sounding (`free`) the first note becomes beat 1 and `sequencer.realign` renumbers the clock. Over a beat, notes keep their place modulo the span; moving them would put them out of time.
+- Adding to a layer that has notes while the loop runs starts at once, with no count.
+- The bend strip is heard but not recorded.
+
 ## Piano
 
 - Each pitch behaves like a one-line `Lane`: `lineOf` reads it, `withLine` writes it back. All rules for notes live in `lib/lanes.ts`; don't copy them.
@@ -99,7 +119,7 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## Count-in
 
-- Every recording counts first. `startFromTop(COUNT_BEATS * 4)` starts the clock at negative steps, where only clicks play. `position()` can therefore be negative.
+- Every recording counts first, except adding to a loop that is already going round. `startFromTop(COUNT_BEATS * 4)` starts the clock at negative steps, where only clicks play. `position()` can therefore be negative.
 - With the loop already running, `takeFromRef` is the next bar line at least two beats away. `takeStep` drops anything earlier, but half a step early counts as on time.
 - The microphone counts 3, 2, 1 in silence, because clicks would be recorded. The mic is opened first, since browsers only ask during a press, and `begin()` starts the take.
 
@@ -135,12 +155,12 @@ No linter is configured. `npm run build` is the type-check gate.
 
 - Browsers require a gesture. `engine.unlock()` runs on the first pointer or key gesture anywhere.
 - If every sounding tile disappears or every unmuted row is muted while playing, playback pauses cleanly with a toast (`Loop paused — no unmuted notes left.`).
-- Adding a voice: add id to `InstrumentKind`, entry to `INSTRUMENTS`, `stepsFor` case in `shuffle.ts`, engine voice in `audio/engine.ts`, and ensure `describeOffset`/`velocityFor` handle it. Update `theory.test.ts` counts.
+- Adding a sound: add its id to `PatchKind`, append a line to `INSTRUMENTS`, write its recipe in `patches.ts`, map it in `partOf`, then measure its loudness against its family and set `level` and `PATCH_HELD`. Update the counts in `theory.test.ts` and `styles.test.ts`.
 
 ## UI & responsive rules
 
 - Look: one dark body lit from above, trays cut into it, soft dark keys. Tokens sit at the top of `src/styles.css`. Neutral bone marks active controls. **Colour only ever means sound family** (`FAMILY_COLORS` in `data/instruments.ts`), except `--warn` for recording and faults.
-- Glow (`--glow`, `--glow-sound`, `--glow-warn`) means running or sounding now: play, held effects, cue, repeat, recording, notes. A chosen option gets the bone fill and no glow. `--glow-sound` must be declared on the element that knows `--row-color`, not on `:root`.
+- Glow: the main keys (Play, Cue, Record, bone keys) always carry a soft bloom (`--glow-rest`, `--glow-warn-rest`), which the owner asked for. Full glow (`--glow`, `--glow-sound`, `--glow-warn`) still means running or sounding now. `--glow-sound` must be declared on the element that knows `--row-color`, not on `:root`.
 - A lit ring means placed, a full light means sounding. Keep that for any new tile, pad or note.
 - Font is Archivo Variable. Drums show how far they are tuned (`0`, `+5`), never hertz.
 - The app always fits the window. Board on top, dock at the bottom, controls panel in the dock (`H`, a tap or a swipe down on its Hide controls bar closes it; closed by default on touch screens). At 860px wide or 560px tall and under, the panel slides over the tiles instead of squeezing them.

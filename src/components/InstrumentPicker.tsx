@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom';
 import { Check, Mic, SlidersHorizontal } from 'lucide-react';
 import {
   CATEGORY_LABELS,
+  GENRES,
   INSTRUMENTS,
   baseNoteLabel,
   getInstrument,
+  type GenreId,
   type Instrument,
   type InstrumentCategory,
   type InstrumentKind,
@@ -28,7 +30,9 @@ interface InstrumentPickerProps {
 }
 
 const CATEGORY_ORDER: InstrumentCategory[] = ['drums', 'perc', 'bass', 'keys', 'lead', 'pads'];
-const MENU_WIDTH = 312;
+const MENU_WIDTH = 340;
+/** Stays picked while you go from sound to sound. */
+let lastGenre: GenreId | null = null;
 const EDGE = 12;
 
 export function InstrumentPicker({
@@ -45,6 +49,11 @@ export function InstrumentPicker({
   const current = getInstrument(currentKind);
   const menuRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
+  const [genre, setGenreState] = useState<GenreId | null>(lastGenre);
+  const setGenre = (next: GenreId | null) => {
+    lastGenre = next;
+    setGenreState(next);
+  };
   const [pos, setPos] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -53,7 +62,7 @@ export function InstrumentPicker({
       const viewportH = window.innerHeight;
       const width = Math.min(MENU_WIDTH, viewportW - EDGE * 2);
       const rect = anchor?.getBoundingClientRect();
-      const desired = Math.min(470, viewportH - EDGE * 2);
+      const desired = Math.min(560, viewportH - EDGE * 2);
       let left = rect ? rect.left : EDGE;
       left = Math.max(EDGE, Math.min(left, viewportW - width - EDGE));
       if (rect) {
@@ -85,6 +94,7 @@ export function InstrumentPicker({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     selectedRef.current?.focus({ preventScroll: true });
+    selectedRef.current?.scrollIntoView({ block: 'center' });
 
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -156,7 +166,7 @@ export function InstrumentPicker({
     left: pos?.left ?? -9999,
     top: pos?.top ?? -9999,
     width: pos?.width ?? MENU_WIDTH,
-    maxHeight: pos?.maxHeight ?? 470,
+    maxHeight: pos?.maxHeight ?? 560,
   } as CSSProperties;
 
   const picker = (
@@ -189,6 +199,17 @@ export function InstrumentPicker({
           </button>
         </div>
 
+        <div className="genreRow" role="group" aria-label="Style of music">
+          <button type="button" aria-pressed={genre === null} onClick={() => setGenre(null)}>
+            All
+          </button>
+          {GENRES.map(({ id, label }) => (
+            <button type="button" key={id} aria-pressed={genre === id} onClick={() => setGenre(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+
         <div className="instMenuList" onKeyDown={handleListKey}>
           <div className="instGroup" role="group" aria-label={CATEGORY_LABELS.yours}>
             <div className="instGroupLabel">{CATEGORY_LABELS.yours}</div>
@@ -206,7 +227,8 @@ export function InstrumentPicker({
             </button>
           </div>
           {CATEGORY_ORDER.map((category) => {
-            const items = INSTRUMENTS.filter((instrument) => instrument.category === category);
+            const items = INSTRUMENTS.filter((instrument) => instrument.category === category && (genre === null || instrument.genres.includes(genre)));
+            if (items.length === 0) return null;
             const headingId = `inst-group-${category}`;
             return (
               <div className="instGroup" role="group" aria-labelledby={headingId} key={category}>

@@ -8,6 +8,7 @@ import { LEVEL_MAX, LEVEL_REST, levelOf } from '../lib/level';
 import { KITS, PAD_KEYS, REPEATS } from '../lib/pads';
 import { swipeNotches } from '../lib/swipe';
 import type { PatternSnapshot } from '../lib/state';
+import { PageMute } from './PageMute';
 import { SoundBar } from './SoundBar';
 
 interface PadsViewProps {
@@ -17,6 +18,8 @@ interface PadsViewProps {
   /** Show volumes, and drag pads to change them. */
   levelMode: boolean;
   showKeys: boolean;
+  muted: boolean;
+  onToggleMute: () => void;
   onOpenPicker: (pad: number, anchor: HTMLElement) => void;
   /** Record something with the microphone for the selected pad. */
   onRecordSound: (pad: number) => void;
@@ -25,7 +28,7 @@ interface PadsViewProps {
 /** Pad 1 sits bottom left, so the drums are under your thumbs. */
 const LAYOUT = [12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3];
 
-export function PadsView({ pads, pattern, recording, levelMode, showKeys, onOpenPicker, onRecordSound }: PadsViewProps) {
+export function PadsView({ pads, pattern, recording, levelMode, showKeys, muted, onToggleMute, onOpenPicker, onRecordSound }: PadsViewProps) {
   const dragsRef = useRef(new Map<number, { y: number; done: number; pad: number }>());
   const note = (index: number) => {
     const pad = pads.pads[index];
@@ -135,6 +138,7 @@ export function PadsView({ pads, pattern, recording, levelMode, showKeys, onOpen
           <button type="button" className="key" disabled={!pads.canPutBack} onClick={pads.putBack} aria-label="Put my pads back" title="Put my pads back">
             <Undo2 size={16} aria-hidden="true" />
           </button>
+          <PageMute name="Pads" muted={muted} onToggle={onToggleMute} />
         </div>
         </div>
         <p className="padHint">

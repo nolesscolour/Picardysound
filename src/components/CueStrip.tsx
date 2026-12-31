@@ -1,3 +1,4 @@
+import { Settings2 } from 'lucide-react';
 import type { CueApi } from '../hooks/useCue';
 
 interface CueStripProps {
@@ -33,6 +34,9 @@ export function CueStrip({ cue, draftBpm, isPlaying, rowName, onRevert, onOpenPa
       </button>
       <button type="button" className="key hasText" disabled={!cue.isDirty} onClick={onRevert}>
         Match room
+      </button>
+      <button type="button" className="key" aria-label="Cue settings" title="Headphones, volume and timing" onClick={onOpenPanel}>
+        <Settings2 size={17} aria-hidden="true" />
       </button>
       <button
         type="button"

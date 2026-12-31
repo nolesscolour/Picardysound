@@ -18,9 +18,11 @@
   --key: linear-gradient(#2a2b2e, #222326);
   --key-edge: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 0 0 1px #0c0c0d, 0 2px 4px rgba(0, 0, 0, 0.35);
   --bone-key: linear-gradient(#f3f0e8, #ddd8cb);
-  /* Light means running, never merely selected. */
-  --glow: 0 0 9px rgba(255, 238, 208, 0.55), 0 0 30px rgba(255, 222, 170, 0.34);
-  --glow-warn: 0 0 9px rgba(238, 106, 87, 0.65), 0 0 32px rgba(238, 106, 87, 0.42);
+  /* The main keys always carry a soft bloom. Full light means running. */
+  --glow-rest: 0 0 6px rgba(255, 238, 208, 0.3), 0 0 24px rgba(255, 222, 170, 0.24);
+  --glow: 0 0 10px rgba(255, 240, 214, 0.72), 0 0 30px rgba(255, 222, 170, 0.5), 0 0 64px rgba(255, 210, 150, 0.24);
+  --glow-warn: 0 0 10px rgba(238, 106, 87, 0.8), 0 0 32px rgba(238, 106, 87, 0.52), 0 0 64px rgba(238, 106, 87, 0.22);
+  --glow-warn-rest: 0 0 6px rgba(238, 106, 87, 0.34), 0 0 22px rgba(238, 106, 87, 0.22);
   --recess: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.055);
   --label-w: clamp(196px, 16vw, 270px);
   --side: 14px;
@@ -141,7 +143,7 @@ kbd {
 .noteKey,
 .pianoKey,
 .homeTray .is-on {
-  --glow-sound: 0 0 9px color-mix(in srgb, var(--row-color) 65%, transparent), 0 0 32px color-mix(in srgb, var(--row-color) 48%, transparent);
+  --glow-sound: 0 0 10px color-mix(in srgb, var(--row-color) 75%, transparent), 0 0 32px color-mix(in srgb, var(--row-color) 55%, transparent);
 }
 
 /* ---------------------------------- keys --------------------------------- */
@@ -550,7 +552,7 @@ kbd {
   flex: none;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  height: 58px;
+  height: 60px;
   padding: 0 var(--side);
 }
 
@@ -576,7 +578,7 @@ kbd {
 }
 
 .pageTabs button {
-  height: 36px;
+  height: 42px;
   min-width: 96px;
   padding: 0 14px;
   border-radius: 2px;
@@ -588,6 +590,17 @@ kbd {
   color: var(--text);
   background: var(--key);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 1px 3px #000;
+}
+
+/* A struck-out name is a page you can't hear. */
+.pageTabs .is-muted {
+  color: #77756f;
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+
+.pageTabs .is-muted[aria-current] {
+  color: var(--dim);
 }
 
 @media (hover: hover) {
@@ -1524,6 +1537,16 @@ kbd {
   width: 84px;
 }
 
+.key.is-bone:not(:disabled, .is-live) {
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px #0c0c0d, var(--glow-rest);
+}
+
+.cueKey:not([aria-pressed='true']) {
+  box-shadow: var(--key-edge), var(--glow-rest);
+}
+
 .recordKey i {
   width: 11px;
   height: 11px;
@@ -1550,8 +1573,10 @@ kbd {
   box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6), inset 0 -2px 0 var(--bone), 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* The screen is the one place that glows. */
+/* The whole loop, small. Press it for Master. */
 .screen {
+  width: 100%;
+  text-align: left;
   display: flex;
   align-items: stretch;
   gap: 18px;
@@ -1559,8 +1584,18 @@ kbd {
   height: 48px;
   padding: 7px 14px 7px 9px;
   border-radius: var(--radius);
-  background: linear-gradient(170deg, rgba(255, 255, 255, 0.05), transparent 45%), #050506;
+  background: linear-gradient(170deg, rgba(255, 255, 255, 0.05), transparent 45%) #050506;
   box-shadow: inset 0 0 0 1px #000, inset 0 2px 6px #000, 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.screen[aria-expanded='true'] {
+  box-shadow: inset 0 0 0 1px #000, inset 0 -2px 0 var(--bone), 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+@media (hover: hover) {
+  .screen:hover {
+    background-color: #101012;
+  }
 }
 
 .screenLines {
@@ -1617,27 +1652,7 @@ kbd {
   background: rgba(255, 255, 255, 0.24);
 }
 
-.screenBars {
-  position: absolute;
-  inset: 0;
-  display: flex;
-}
 
-.screenBars button {
-  flex: 1;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  border-radius: 1px;
-}
-
-.screenBars button + button {
-  border-left: 1px solid #4b4c51;
-}
-
-.screenBars button[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 1px var(--bone);
-}
 
 .screenBars button:focus-visible {
   outline-offset: -2px;
@@ -1654,6 +1669,30 @@ kbd {
 .screenBars [aria-pressed='true'] span {
   color: var(--ink);
   background: var(--bone);
+}
+
+.screenOpen {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: -4px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+  transition: color 120ms;
+}
+
+.screenOpen svg {
+  transition: transform 160ms;
+}
+
+.screen[aria-expanded='true'] .screenOpen {
+  color: #fff;
+}
+
+.screen[aria-expanded='true'] .screenOpen svg {
+  transform: rotate(180deg);
 }
 
 .screenReadouts {
@@ -2252,7 +2291,8 @@ kbd {
 .toast {
   position: fixed;
   /* Above the dock, and never in the way of a finger. */
-  bottom: calc(var(--dock) + 14px + env(safe-area-inset-bottom));
+  /* Up here it never covers the keys or the pads you are playing. */
+  top: calc(68px + env(safe-area-inset-top));
   pointer-events: none;
   left: 50%;
   z-index: 70;
@@ -2280,62 +2320,249 @@ kbd {
   flex: none;
   flex-direction: column;
   gap: 8px;
-  height: clamp(150px, 27dvh, 230px);
 }
 
-.keysBar {
+.keysBar,
+.keysOptions,
+.keysMapRow {
   display: flex;
   flex: none;
   align-items: center;
   gap: 6px;
 }
 
-.keysName {
+.keysHint {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
-  color: var(--row-color);
-  font-weight: 500;
+  color: var(--dim);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.noteKeys {
+.keysHint b {
+  margin-right: 6px;
+  color: var(--row-color);
+  font-weight: 550;
+}
+
+/* One key, three jobs: record, loop it, add more. */
+.loopKey {
+  min-width: 118px;
+  box-shadow: var(--key-edge), var(--glow-warn-rest);
+}
+
+.loopKey i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.loopKey.is-count,
+.loopKey.is-take,
+.loopKey.is-adding {
+  position: relative;
+  /* Stays in sight, and in reach, over the count. */
+  z-index: 21;
+  color: var(--ink);
+  background: var(--warn);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px #0c0c0d, var(--glow-warn);
+}
+
+.loopKey.is-count i,
+.loopKey.is-adding i {
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.loopKey.is-take {
+  color: var(--ink);
+  background: var(--bone-key);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px #0c0c0d, var(--glow);
+}
+
+@media (hover: hover) {
+  .loopKey.is-count:hover:not(:disabled),
+  .loopKey.is-adding:hover:not(:disabled) {
+    color: var(--ink);
+    background: #f47c6a;
+  }
+
+  .loopKey.is-take:hover:not(:disabled) {
+    color: var(--ink);
+    background: #fff;
+  }
+}
+
+.takeStrip {
   display: flex;
   flex: 1;
-  gap: 4px;
-  min-height: 0;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: var(--control);
+  padding: 5px 12px 5px 6px;
+  border-radius: var(--radius);
+  background: #060607;
+  box-shadow: inset 0 0 0 1px #000, inset 0 2px 6px #000, 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.takeStrip canvas {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.takeStrip span {
+  flex: none;
+  min-width: 112px;
+  font-weight: 500;
+  text-align: right;
+}
+
+/* A slim picture of the whole keyboard. Drag the window to move along it. */
+.keysMap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 1px;
+  height: 30px;
+  padding: 4px;
+  border-radius: var(--radius);
+  background: var(--well);
+  box-shadow: var(--recess);
+  cursor: grab;
   touch-action: none;
 }
 
-.noteKey {
-  position: relative;
+.keysMap i {
+  flex: 1;
+  border-radius: 1px;
+  background: #2b2c30;
+}
+
+.keysMap .is-home {
+  background: color-mix(in srgb, var(--row-color) 62%, #1b1c1e);
+}
+
+.keysMap .is-down {
+  background: var(--row-color);
+}
+
+.keysMap > span {
+  position: absolute;
+  inset-block: 1px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 0 0 1.5px var(--bone);
+}
+
+.keysMapRow .key {
+  height: 30px;
+}
+
+.keysBody {
   display: flex;
-  flex: 1 1 0;
+  gap: 8px;
+  height: clamp(96px, 19dvh, 176px);
+}
+
+.bendStrip {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: end center;
+  width: 42px;
+  padding-bottom: 7px;
+  border-radius: var(--radius);
+  color: #77756f;
+  background: linear-gradient(transparent calc(50% - 1px), #3a3b3f 0 calc(50% + 1px), transparent 0), var(--well);
+  box-shadow: var(--recess);
+  font-size: 11px;
+  line-height: 1;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.bendStrip i {
+  position: absolute;
+  inset: calc(50% - 11px) 4px auto;
+  height: 22px;
+  border-radius: 2px;
+  background: var(--key);
+  box-shadow: var(--key-edge), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.noteKeys {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  touch-action: none;
+}
+
+/* White keys are bone, black keys are the body: a piano, in the console's own materials. */
+.noteKey {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
   align-items: flex-end;
   justify-content: center;
   min-width: 0;
-  padding-bottom: 10px;
+  padding-bottom: 9px;
   overflow: hidden;
-  color: var(--dim);
-  background: linear-gradient(#26272a, #1d1e20);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 -3px 0 #141416, 0 0 0 1px #0c0c0d;
+  border: solid transparent;
+  border-width: 0 1px;
+  border-radius: 0 0 4px 4px;
+  color: #6a675f;
+  background: linear-gradient(#bdb8ab, #e4e0d5 14%, #ece8de) padding-box;
+  box-shadow: inset 0 -5px 0 -1px rgba(0, 0, 0, 0.18);
   font-size: 12px;
+  font-weight: 520;
   line-height: 1;
   touch-action: none;
 }
 
-/* Home notes carry the same lit ring as a placed tile, so you can always find your way back. */
-.noteKey.is-home {
-  color: var(--row-color);
-  box-shadow: inset 0 0 0 2px #1e1f21, inset 0 0 0 4px color-mix(in srgb, var(--row-color) 72%, #1b1c1e);
+.noteKey.is-black {
+  z-index: 2;
+  bottom: 39%;
+  border-width: 0;
+  background: linear-gradient(#0f0f11, #2b2c30 82%, #1a1b1d);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -4px 0 #0d0d0e, 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+/* Outside your scale. It still plays, as the right note beside it. */
+.noteKey.is-off:not(.is-black) {
+  background: linear-gradient(#8f8b81, #a8a499 14%, #aeaa9f) padding-box;
+}
+
+.noteKey.is-off.is-black {
+  background: linear-gradient(#3d3e42, #5c5d61 82%, #48494d);
+}
+
+.noteKey.is-home::before {
+  content: '';
+  position: absolute;
+  bottom: 28px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--row-color) 84%, #222);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3);
+}
+
+.noteKey.is-black.is-home::before {
+  bottom: 12px;
 }
 
 .noteKey.is-down {
   color: var(--ink);
-  background: var(--row-color);
-  position: relative;
-  z-index: 1;
+  background: var(--row-color) padding-box;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), var(--glow-sound);
+}
+
+.noteKey.is-down:not(.is-black) {
+  z-index: 1;
 }
 
 .noteKey:focus-visible {
@@ -2344,14 +2571,354 @@ kbd {
 
 .noteKey kbd {
   position: absolute;
-  top: 9px;
+  bottom: 44px;
   min-width: 0;
   height: auto;
   padding: 0;
   color: inherit;
   background: none;
   box-shadow: none;
+  opacity: 0.75;
   text-transform: uppercase;
+}
+
+/* --------------------------------- repeats -------------------------------- */
+
+/* The same notes again. Fainter, and still something you can work on. */
+.held.is-copy {
+  background: color-mix(in srgb, var(--row-color) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--row-color) 34%, transparent);
+}
+
+.held.is-copy[data-now] {
+  background: color-mix(in srgb, var(--row-color) 55%, transparent);
+}
+
+.repeatEdge {
+  position: absolute;
+  inset-block: 0;
+  z-index: 1;
+  padding: 3px 0 0 6px;
+  border-left: 1.5px dashed var(--bone);
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.held span {
+  white-space: nowrap;
+}
+
+.held.is-glide {
+  border-top-left-radius: 50% 100%;
+}
+
+.held.is-tied {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  clip-path: inset(0 0 0 2px);
+}
+
+.laneMenu [aria-checked='true'] {
+  color: #fff;
+  box-shadow: inset 3px 0 0 var(--bone);
+}
+
+/* -------------------------------- beat bar -------------------------------- */
+
+.beatBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.barKeys {
+  flex: 0 1 380px;
+}
+
+.pageMute {
+  margin-left: auto;
+}
+
+.laneExtras .pageMute,
+.padActions .pageMute {
+  margin-left: 0;
+}
+
+.pageMute[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--warn);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px #0c0c0d;
+}
+
+/* --------------------------------- styles --------------------------------- */
+
+.styleKeys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.styleKey {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  height: 74px;
+  padding: 0 14px;
+}
+
+.styleKey strong {
+  font-size: 16px;
+  font-weight: 550;
+}
+
+.styleKey small {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.styleDialog .cueBody > p {
+  color: var(--dim);
+}
+
+.homeStyles {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 16px;
+}
+
+.homeStyles > span {
+  flex: none;
+  color: var(--dim);
+}
+
+.homeStyles > div {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.homeStyles > div::-webkit-scrollbar {
+  display: none;
+}
+
+.homeStyle {
+  flex: none;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px #3a3b3f;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .homeStyle:hover {
+    box-shadow: inset 0 0 0 1px var(--bone);
+  }
+}
+
+/* --------------------------------- master --------------------------------- */
+
+/* Rises from the dock, like the other panels, and covers the page instead of squeezing it. */
+.master {
+  --cols: 168px minmax(0, 1fr) minmax(150px, 232px) 44px 44px;
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--side);
+  background: var(--body);
+  animation: masterRise 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes masterRise {
+  from {
+    transform: translateY(26px);
+    opacity: 0;
+  }
+}
+
+.masterScroll {
+  flex: 1;
+  min-height: 0;
+  padding: var(--tray);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border-radius: 4px;
+  background: var(--well);
+  box-shadow: inset 0 2px 7px #000, inset 0 0 0 1px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.07);
+  scrollbar-width: none;
+}
+
+.masterBody {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.masterGroup {
+  display: grid;
+  gap: 4px;
+}
+
+.masterGroup header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control);
+}
+
+.masterGroup header p {
+  overflow: hidden;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.masterTitle {
+  height: 100%;
+  margin-right: 8px;
+  font-size: 19px;
+  font-weight: 550;
+  font-stretch: 112%;
+}
+
+.masterTitle ~ .masterToggle:first-of-type,
+.masterTitle + .masterToggle,
+.masterGroup header p + .masterToggle {
+  margin-left: auto;
+}
+
+.masterRow {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 2px 0;
+  border-radius: 2px;
+}
+
+.masterName {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  overflow: hidden;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.masterName::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 18px;
+  margin-right: 10px;
+  border-radius: 1px;
+  background: var(--row-color);
+}
+
+.masterRow.is-silent .masterName {
+  color: #77756f;
+}
+
+.masterMap {
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.7) 1px, transparent 1px) 0 0 / 25% 100%, var(--off);
+}
+
+.masterToggle {
+  height: 100%;
+  min-height: 40px;
+  border-radius: var(--radius);
+  color: var(--dim);
+  background: var(--off);
+  font-weight: 550;
+}
+
+.masterToggle.is-wide {
+  min-width: 70px;
+  height: 40px;
+}
+
+.masterToggle[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--warn);
+}
+
+.masterToggle.is-solo[aria-pressed='true'] {
+  background: var(--bone-key);
+  box-shadow: var(--glow);
+}
+
+.masterToggle:disabled {
+  opacity: 0.35;
+}
+
+.masterOverlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: var(--cols);
+  gap: 6px;
+  pointer-events: none;
+}
+
+.masterOverlay div {
+  position: relative;
+  overflow: hidden;
+}
+
+.masterOverlay i {
+  position: absolute;
+  inset: 0;
+  border-left: 2px solid rgba(255, 255, 255, 0.75);
+}
+
+/* Pick a style to narrow the list. Slides sideways when they don't fit. */
+.genreRow {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 0 12px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.genreRow::-webkit-scrollbar {
+  display: none;
+}
+
+.genreRow button {
+  flex: none;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: var(--radius);
+  color: var(--dim);
+  box-shadow: inset 0 0 0 1px #35363a;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.genreRow button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--bone-key);
 }
 
 /* ------------------------------ your sounds ------------------------------ */
@@ -2822,14 +3389,14 @@ kbd {
   }
 }
 
-@media (max-width: 1080px) {
-  .pianoBar {
+@media (max-width: 1140px) {
+  .laneBar {
     flex-wrap: wrap;
   }
 
   /* Same height with or without a note chosen, or the rows would move under the finger. */
-  .pianoBar .noteBar,
-  .pianoBar .soundHint {
+  .laneBar .noteBar,
+  .laneBar .soundHint {
     display: flex;
     flex: 1 0 100%;
     order: 1;
@@ -3281,12 +3848,28 @@ kbd {
     --tray: 6px;
   }
 
-  .keysTray {
-    height: 122px;
+  .keysBody {
+    height: 84px;
   }
 
   .keysTray .key {
     height: 32px;
+  }
+
+  .keysMapRow {
+    display: none;
+  }
+
+  .beatBar .key {
+    height: 32px;
+  }
+
+  .beatBar .segment button {
+    height: 26px;
+  }
+
+  .master {
+    --cols: 130px minmax(0, 1fr) minmax(130px, 190px) 40px 40px;
   }
 
   .topBar {
@@ -3413,27 +3996,253 @@ kbd {
 
 /* Phones on their side: one line of tools, so the rows keep the height. */
 @media (max-height: 560px) and (min-width: 600px) {
-  .pianoBar {
+  .laneBar {
     flex-wrap: nowrap;
   }
 
-  .pianoBar .noteBar,
-  .pianoBar .soundHint {
+  .laneBar .noteBar,
+  .laneBar .soundHint {
     flex: 1 1 0;
     order: 0;
   }
 
-  .pianoBar .laneExtras .key span,
+  .laneBar .laneExtras .key span,
   .octaveKeys {
     display: none;
   }
 
-  .pianoBar .laneExtras .key.hasText {
-    width: 42px;
+  .laneBar .laneExtras .key.hasText {
+    width: 40px;
     padding: 0;
   }
 
   .pianoSound {
     max-width: 128px;
+  }
+}
+
+/* Tablets held upright, and phones: words go where an icon will do. */
+@media (max-width: 860px) {
+  .laneExtras .pageMute span,
+  .laneExtras .snapKey span {
+    display: none;
+  }
+
+  .laneExtras .pageMute,
+  .laneExtras .snapKey {
+    width: var(--control);
+    padding: 0;
+  }
+
+  .master {
+    --cols: 128px minmax(0, 1fr) minmax(120px, 170px) 42px 42px;
+  }
+
+  .styleKeys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .homeStyles {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 599px) {
+  .beatBar .key {
+    height: 38px;
+    padding: 0 12px;
+  }
+
+  .barKeys button {
+    height: 32px;
+  }
+
+  .barWord {
+    display: none;
+  }
+
+  .stopKey {
+    display: none;
+  }
+
+  /* The microphone is in every sound menu too. */
+  .laneExtras > [aria-label^='Record a sound'] {
+    display: none;
+  }
+
+  .laneExtras .keysKey {
+    color: var(--ink);
+    background: var(--bone-key);
+  }
+
+  .loopKey {
+    min-width: 104px;
+    padding: 0 12px;
+  }
+
+  .takeStrip {
+    padding-right: 8px;
+    gap: 8px;
+  }
+
+  .takeStrip span {
+    min-width: 0;
+    max-width: 84px;
+    font-size: 12px;
+    line-height: 1.15;
+  }
+
+  .keysHint {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 12px;
+    line-height: 1.3;
+    white-space: normal;
+  }
+
+  .keysHint b {
+    display: none;
+  }
+
+  .keysOptions .key {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+    padding: 0 6px;
+    font-size: 13px;
+  }
+
+  .bendStrip {
+    width: 34px;
+  }
+
+  .pianoSound {
+    max-width: 98px;
+  }
+
+  .pianoSound svg {
+    display: none;
+  }
+
+  /* No room for the picture of the notes, so the fader gets the line. */
+  .master {
+    --cols: minmax(0, 1fr) 44px 44px;
+  }
+
+  .masterRow {
+    height: auto;
+    row-gap: 4px;
+    padding: 5px 0;
+  }
+
+  .masterName {
+    height: 40px;
+  }
+
+  .masterRow .masterMap {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    height: 10px;
+  }
+
+  .masterRow > :nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .masterOverlay {
+    display: none;
+  }
+
+  .homeStyles > span {
+    display: none;
+  }
+
+  .homeStyles > div {
+    flex-wrap: wrap;
+  }
+
+  .homeStyle {
+    flex: 1 0 auto;
+    height: 40px;
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 380px) {
+  .laneExtras .key,
+  .laneExtras .key.hasText,
+  .laneExtras .pageMute {
+    width: 36px;
+    min-width: 0;
+  }
+
+  .laneExtras {
+    gap: 3px;
+  }
+
+  .pianoSound {
+    max-width: 74px;
+    padding-inline: 8px;
+  }
+}
+
+@media (max-height: 560px) {
+  .homeStyles .homeStyle {
+    height: 38px;
+  }
+
+  .homeStyles > span {
+    display: none;
+  }
+}
+
+/* An upright tablet: icons in the dock, so the preview stays big enough to read and to press. */
+@media (max-width: 960px) and (min-width: 600px) {
+  .transport .levelKey span,
+  .transport .shuffleKey span {
+    display: none;
+  }
+
+  .dockBar .transport .levelKey,
+  .dockBar .transport .shuffleKey {
+    width: 48px;
+    padding: 0;
+  }
+}
+
+@media (max-width: 599px) {
+  .laneBar > .addLayer {
+    width: 44px;
+    padding: 0;
+  }
+
+  .addLayer span,
+  .laneExtras .pageMute,
+  .screenOpen span {
+    display: none;
+  }
+
+  /* With the keys up there is only room for the notes themselves. */
+  .stage:has(.keysTray) .laneBar .noteBar,
+  .stage:has(.keysTray) .laneBar .soundHint,
+  .stage:has(.keysTray) .laneExtras .snapKey,
+  .stage:has(.keysTray) .laneExtras .zoomKeys {
+    display: none;
+  }
+
+  .toast {
+    width: calc(100vw - 24px);
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 599px) and (max-height: 620px) {
+  .keysMapRow {
+    display: none;
   }
 }

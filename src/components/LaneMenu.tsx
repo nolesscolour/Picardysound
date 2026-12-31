@@ -5,6 +5,8 @@ export interface LaneMenuItem {
   label: string;
   danger?: boolean;
   disabled?: boolean;
+  /** Marks the current choice in a list. */
+  checked?: boolean;
   onPick: () => void;
 }
 
@@ -71,7 +73,8 @@ export function LaneMenu({ name, anchor, items, onClose }: LaneMenuProps) {
         {items.map((item) => (
           <button
             type="button"
-            role="menuitem"
+            role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+            aria-checked={item.checked}
             key={item.label}
             className={item.danger ? 'is-danger' : ''}
             disabled={item.disabled}

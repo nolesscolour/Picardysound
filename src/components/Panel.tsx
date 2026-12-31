@@ -219,12 +219,12 @@ export const FX_KEYS = ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'] as con
 export const ROLL_KEYS = ['z', 'x', 'c', 'v', 'b'] as const;
 
 /** Tap it or swipe it down. */
-export function PanelHandle({ onHide }: { onHide: () => void }) {
+export function PanelHandle({ label = 'Hide controls', onHide }: { label?: string; onHide: () => void }) {
   return (
     <button
       type="button"
       className="panelHandle"
-      title="Hide controls (H)"
+      title={label}
       onClick={onHide}
       onPointerDown={(event) => {
         const { currentTarget, pointerId, clientY } = event;
@@ -245,7 +245,7 @@ export function PanelHandle({ onHide }: { onHide: () => void }) {
         currentTarget.addEventListener('pointercancel', stop);
       }}
     >
-      Hide controls
+      {label}
       <ChevronDown size={15} aria-hidden="true" />
     </button>
   );

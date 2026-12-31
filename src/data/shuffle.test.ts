@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateShuffleSteps, pickShuffleBpm, SHUFFLE_TEMPOS } from './shuffle';
+import { generateShuffleSteps } from './shuffle';
 import { DEFAULT_ROW_INSTRUMENTS, INSTRUMENTS, ROWS, STEPS } from './instruments';
 
 describe('shuffle generator', () => {
@@ -37,9 +37,4 @@ describe('shuffle generator', () => {
     expect(signatures.size).toBeGreaterThan(6);
   });
 
-  it('picks shuffle tempos from its published list', () => {
-    for (let trial = 0; trial < 20; trial++) {
-      expect(SHUFFLE_TEMPOS).toContain(pickShuffleBpm());
-    }
-  });
 });

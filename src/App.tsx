@@ -19,7 +19,7 @@ import { getAudioEngine, type AudioStatus, type Bus, type HeldVoice, type Output
 import { BEAT_FX, HOLD_FX } from './audio/roomFx';
 import { clamp } from './audio/theory';
 import { PITCH_RANGE, STEPS, getInstrument, noteFor, type InstrumentKind, type RecKind } from './data/instruments';
-import { generateShuffleSteps, pickShuffleBpm } from './data/shuffle';
+import { generateShuffleSteps } from './data/shuffle';
 import { useCue } from './hooks/useCue';
 import { useEvent } from './hooks/useEvent';
 import { useMidi } from './hooks/useMidi';
@@ -1146,12 +1146,11 @@ export default function App() {
       return;
     }
     const steps = generateShuffleSteps(base.rowInstruments, barsIn(base));
-    const bpm = pickShuffleBpm();
-    const next = patternFromShuffle(base, steps, bpm);
+    const next = patternFromShuffle(base, steps, base.bpm);
     applyPattern(next);
     setSelection(firstActiveCell(next));
     setPitchScope('row');
-    notify(`New beat at ${bpm} BPM. Your sounds and layers stay.`);
+    notify('New beat. Your sounds, tempo and layers stay.');
   };
 
   /** In to the instrument, or back out to the home page. */

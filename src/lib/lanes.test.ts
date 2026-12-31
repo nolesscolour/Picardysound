@@ -67,7 +67,7 @@ describe('held notes', () => {
       for (let key = 0; key < 12; key++) expect((getInstrument(kind).baseMidi! + homePitch(kind, key)) % 12).toBe(key);
     }
     expect(homePitch('rain', 4)).toBe(0);
-    expect(suggestKind([newLane('pad', 9), newLane('bass', 9)])).toBe('organ');
+    expect(suggestKind([newLane('pad', 9), newLane('bass', 9)])).toBe('epiano');
   });
 
   it('read in beats and bars', () => {

@@ -60,21 +60,13 @@ describe('instrument library', () => {
   const shaker = getInstrument('shaker');
   const kick = getInstrument('kick');
 
-  it('ships unique house, synth and texture voices', () => {
-    expect(INSTRUMENTS).toHaveLength(18);
-    expect(new Set(INSTRUMENTS.map((inst) => inst.id)).size).toBe(18);
-    expect(new Set(INSTRUMENTS.map((inst) => inst.short)).size).toBe(18);
-    expect(INSTRUMENTS.filter((inst) => inst.category === 'house')).toHaveLength(7);
-    expect(Object.keys(CATEGORY_LABELS)).toEqual(['yours', 'house', 'synth', 'texture']);
-    expect(instrumentsInCategory('house').map((inst) => inst.id)).toEqual([
-      'kick',
-      'clap',
-      'hat',
-      'ohat',
-      'acid',
-      'organ',
-      'stab',
-    ]);
+  it('ships unique voices in every family', () => {
+    expect(INSTRUMENTS).toHaveLength(66);
+    expect(new Set(INSTRUMENTS.map((inst) => inst.id)).size).toBe(66);
+    expect(new Set(INSTRUMENTS.map((inst) => inst.short)).size).toBe(66);
+    expect(INSTRUMENTS.filter((inst) => inst.category === 'drums')).toHaveLength(17);
+    expect(Object.keys(CATEGORY_LABELS)).toEqual(['yours', 'drums', 'perc', 'bass', 'keys', 'lead', 'pads']);
+    expect(instrumentsInCategory('bass').slice(0, 2).map((inst) => inst.id)).toEqual(['acid', 'bass']);
     expect(isInstrumentKind('acid')).toBe(true);
     expect(isInstrumentKind('kazoo')).toBe(false);
     expect(isInstrumentKind(null)).toBe(false);

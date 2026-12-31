@@ -23,7 +23,6 @@ import {
 import { DEFAULT_BPM, DEFAULT_ROW_INSTRUMENTS, INSTRUMENTS, ROWS, STEPS } from '../data/instruments';
 import type { Piano } from './piano';
 import type { Lane } from './lanes';
-import { SHUFFLE_TEMPOS } from '../data/shuffle';
 
 function toToken(bytes: number[]): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -312,12 +311,6 @@ describe('pattern builders', () => {
     expect(countAllPitchEdits(pattern)).toBe(1);
   });
 
-  it('shuffle tempo choices stay inside the playable range', () => {
-    for (const bpm of SHUFFLE_TEMPOS) {
-      expect(bpm).toBeGreaterThanOrEqual(50);
-      expect(bpm).toBeLessThanOrEqual(BPM_MAX);
-    }
-  });
 });
 
 describe('storage coercion', () => {

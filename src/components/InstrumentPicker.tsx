@@ -27,7 +27,7 @@ interface InstrumentPickerProps {
   onClose: () => void;
 }
 
-const CATEGORY_ORDER: InstrumentCategory[] = ['house', 'synth', 'texture'];
+const CATEGORY_ORDER: InstrumentCategory[] = ['drums', 'perc', 'bass', 'keys', 'lead', 'pads'];
 const MENU_WIDTH = 312;
 const EDGE = 12;
 

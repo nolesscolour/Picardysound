@@ -1,4 +1,5 @@
-import { ALL_INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, isRecKind, type BuiltInKind, type Instrument, type InstrumentKind, type RecKind } from '../data/instruments';
+import { ALL_INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, isRecKind, type ClassicKind, type Instrument, type InstrumentKind, type PatchKind, type RecKind } from '../data/instruments';
+import { PATCHES, PATCH_HELD, type Patch } from './patches';
 import { SYSTEM_OUTPUT, listOutputs } from './outputs';
 import { getRecording, type Recording } from '../lib/recordings';
 import { renderShape, toneFrequency } from './sampleMaths';
@@ -47,7 +48,7 @@ export interface HeldVoice {
 }
 
 /** Voices are mixed for short hits. These even them out once they settle, measured so three held notes sit just under the beat. */
-const HELD_LEVEL: Record<BuiltInKind, number> = {
+const HELD_LEVEL: Record<ClassicKind, number> = {
   kick: 0.5,
   clap: 2.5,
   hat: 2.5,
@@ -68,7 +69,8 @@ const HELD_LEVEL: Record<BuiltInKind, number> = {
   rim: 1.2,
 };
 
-const heldLevel = (kind: InstrumentKind) => (isRecKind(kind) ? 0.75 : HELD_LEVEL[kind]);
+const isPatch = (kind: InstrumentKind): kind is PatchKind => kind in PATCHES;
+const heldLevel = (kind: InstrumentKind) => (isRecKind(kind) ? 0.75 : isPatch(kind) ? (PATCH_HELD[kind] ?? 1) : HELD_LEVEL[kind]);
 
 /** A recording ready to play. Rebuilt whenever `from` is no longer the current version of it. */
 interface Sample {
@@ -189,6 +191,7 @@ export class AudioEngine {
   private samples = new Map<RecKind, Sample>();
   private ringing: Ringing[] = [];
   private driveCurve: Float32Array<ArrayBuffer> = makeDriveCurve(1.8);
+  private curves = new Map<number, Float32Array<ArrayBuffer>>();
   private analyser: AnalyserNode | null = null;
   private meterData: Float32Array<ArrayBuffer> | null = null;
   private volume = 0.68;
@@ -681,6 +684,10 @@ export class AudioEngine {
   }
 
   private build(inst: Instrument, out: GainNode, offset: number, t: number, stepDur: number, velocity: number, chord?: number[]): void {
+      if (isPatch(inst.kind)) {
+        this.voicePatch(out, inst, PATCHES[inst.kind], offset, t, velocity, stepDur);
+        return;
+      }
       switch (inst.kind) {
         case 'kick':
           this.voiceKick(out, inst, offset, t, velocity);
@@ -904,6 +911,143 @@ export class AudioEngine {
   }
 
   /* ----------------------------- voices ----------------------------- */
+
+  private curveFor(amount: number): Float32Array<ArrayBuffer> {
+    let curve = this.curves.get(amount);
+    if (!curve) {
+      curve = makeDriveCurve(amount);
+      this.curves.set(amount, curve);
+    }
+    return curve;
+  }
+
+  /** Plays any recipe: tones and noise, through a filter or a vowel, then drive and one loudness shape. */
+  private voicePatch(out: GainNode, inst: Instrument, patch: Patch, offset: number, t: number, velocity: number, stepDur: number): void {
+    const ctx = this.ctx!;
+    const f = inst.pitched ? frequencyFor(inst, offset) : cutoffFor(inst, offset);
+    const nyquist = ctx.sampleRate / 2.1;
+    const sources: AudioScheduledSourceNode[] = [];
+    const oscillators: OscillatorNode[] = [];
+    const run = (source: AudioScheduledSourceNode, at = t) => {
+      source.start(at);
+      sources.push(source);
+    };
+
+    const mix = ctx.createGain();
+    for (const part of patch.tones ?? []) {
+      const copies = part.copies ?? 1;
+      const level = part.decay ? this.percGain(ctx, t, part.gain, 0.002, part.decay) : ctx.createGain();
+      if (!part.decay) level.gain.value = part.gain / Math.sqrt(copies);
+      level.connect(mix);
+      for (let copy = 0; copy < copies; copy++) {
+        const spread = copies > 1 ? ((copy / (copies - 1)) * 2 - 1) * (part.spread ?? 0) : 0;
+        const pitch = f * (part.ratio ?? 1);
+        if (pitch >= nyquist) continue;
+        const osc = this.tone(ctx, part.wave, pitch, (part.detune ?? 0) + spread);
+        if (patch.drop) {
+          osc.frequency.setValueAtTime(Math.min(nyquist, pitch * patch.drop.from), t);
+          osc.frequency.exponentialRampToValueAtTime(pitch, t + patch.drop.time);
+        }
+        if (part.fm) {
+          const { ratio, depth, decay, rest = 0.001 } = part.fm;
+          const bender = this.tone(ctx, 'sine', pitch * ratio);
+          const amount = ctx.createGain();
+          amount.gain.setValueAtTime(pitch * depth, t);
+          amount.gain.exponentialRampToValueAtTime(Math.max(0.01, pitch * depth * rest), t + decay);
+          bender.connect(amount).connect(osc.frequency);
+          run(bender);
+        }
+        osc.connect(level);
+        oscillators.push(osc);
+        run(osc);
+      }
+    }
+
+    const hit = patch.rest === 0;
+    const gate = Math.max(patch.attack + 0.08, stepDur * inst.sustainSteps);
+    // A held hit rings on quietly, like the other percussion.
+    const amp = hit
+      ? { node: this.percGain(ctx, t, velocity, patch.attack, patch.decay), endTime: t + patch.attack + patch.decay }
+      : this.sustainGain(ctx, t, velocity, patch.attack, patch.decay, patch.rest, t + gate, patch.release ?? 0.1);
+
+    let chain: AudioNode = mix;
+    if (patch.filter) {
+      const { type = 'lowpass', from, to, time, q = 0.7, low = 40, high = 16000 } = patch.filter;
+      const filter = ctx.createBiquadFilter();
+      filter.type = type;
+      filter.Q.value = q;
+      filter.frequency.setValueAtTime(clamp(f * from, low, high), t);
+      filter.frequency.exponentialRampToValueAtTime(clamp(f * to, low, high), t + time);
+      chain = chain.connect(filter);
+    }
+
+    const shift = inst.pitched ? 1 : 2 ** (offset / 12);
+    for (const part of patch.noises ?? []) {
+      const at = t + (part.at ?? 0);
+      const noise = this.noiseSource(ctx, this.whiteNoise);
+      const filter = ctx.createBiquadFilter();
+      filter.type = part.type;
+      filter.frequency.setValueAtTime(clamp(part.freq * shift, 60, nyquist), at);
+      if (part.to) filter.frequency.exponentialRampToValueAtTime(clamp(part.to * shift, 60, nyquist), t + Math.max(gate, 0.2));
+      filter.Q.value = part.q ?? 0.7;
+      const level = part.decay ? this.percGain(ctx, at, part.gain, part.attack ?? 0.001, part.decay) : ctx.createGain();
+      if (!part.decay) level.gain.value = part.gain;
+      noise.connect(filter).connect(level).connect(amp.node);
+      noise.start(at, Math.random() * 1.5);
+      sources.push(noise);
+    }
+
+    if (patch.vowel) {
+      const mouth = ctx.createGain();
+      for (const [hertz, q, gain] of patch.vowel) {
+        const band = ctx.createBiquadFilter();
+        band.type = 'bandpass';
+        band.frequency.value = hertz;
+        band.Q.value = q;
+        const level = ctx.createGain();
+        level.gain.value = gain * 2.4;
+        chain.connect(band).connect(level).connect(mouth);
+      }
+      chain = mouth;
+    }
+    chain.connect(amp.node);
+
+    let end: AudioNode = amp.node;
+    if (patch.tremolo) {
+      const wobble = ctx.createGain();
+      wobble.gain.value = 1 - patch.tremolo.depth / 2;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = patch.tremolo.rate;
+      const depth = ctx.createGain();
+      depth.gain.value = patch.tremolo.depth / 2;
+      lfo.connect(depth).connect(wobble.gain);
+      run(lfo);
+      end = end.connect(wobble);
+    }
+    if (patch.drive) {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = this.curveFor(patch.drive);
+      end = end.connect(shaper);
+    }
+    end.connect(out);
+
+    if (patch.vibrato) {
+      const { rate, cents, after = 0 } = patch.vibrato;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = rate;
+      const depth = ctx.createGain();
+      depth.gain.setValueAtTime(0, t);
+      depth.gain.setValueAtTime(after > 0 ? 0 : cents, t + 0.001);
+      if (after > 0) {
+        depth.gain.setValueAtTime(0, t + after);
+        depth.gain.linearRampToValueAtTime(cents, t + after + 0.3);
+      }
+      lfo.connect(depth);
+      oscillators.forEach((osc) => depth.connect(osc.detune));
+      run(lfo);
+    }
+    this.finish(out, sources, amp.endTime);
+  }
 
   private voiceKick(out: GainNode, inst: Instrument, offset: number, t: number, velocity: number): void {
     const ctx = this.ctx!;

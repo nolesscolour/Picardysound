@@ -13,8 +13,36 @@ function between(min: number, max: number): number {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
+/** Newer sounds play the part of an older one that does the same job. */
+const PART: Partial<Record<InstrumentKind, InstrumentKind>> = {
+  kickTechno: 'kick', kickDeep: 'kick', kickPunch: 'kickBoom', snare: 'clap', clapBig: 'clap', snap: 'clap', hatTight: 'hat', ride: 'ohat',
+  tamb: 'shaker', bongo: 'conga', djembe: 'conga', cowbell: 'conga', tom: 'rim', crash: 'riser', vinyl: 'rain',
+  sub: 'bass', organbass: 'bass', reese: 'bass', pluckbass: 'bass', funkbass: 'bass', growl: 'acid', bass808: 'kickBoom',
+  epiano: 'organ', housepiano: 'stab', dustykeys: 'organ', pluck: 'kalimba', marimba: 'kalimba', steel: 'kalimba', musicbox: 'bells', harp: 'bells', nylon: 'guitar',
+  supersaw: 'piano', whistle: 'piano', retrolead: 'piano', brass: 'stab', flute: 'piano', vox: 'guitar', choir: 'pad', strings: 'pad', dreampad: 'pad', warmpad: 'pad', shimmer: 'breath',
+};
+export const partOf = (kind: InstrumentKind): InstrumentKind => PART[kind] ?? kind;
+
 function stepsFor(kind: InstrumentKind): number[] {
-  switch (kind) {
+  switch (partOf(kind)) {
+    case 'kickBoom': {
+      const shapes = [[0, 6, 10], [0, 7, 10], [0, 3, 10], [0, 10, 14], [0, 7, 8, 14]];
+      return shapes[Math.floor(Math.random() * shapes.length)];
+    }
+    case 'snareTrap':
+      return maybe(0.7) ? [8] : [8, 15];
+    case 'conga': {
+      const shapes = [[3, 6, 11, 14], [2, 5, 7, 10, 13], [0, 6, 9, 14], [3, 7, 10, 15]];
+      return shapes[Math.floor(Math.random() * shapes.length)];
+    }
+    case 'clave': {
+      const shapes = [[0, 3, 6, 10, 12], [2, 4, 8, 11, 14], [0, 3, 7, 10, 12]];
+      return shapes[Math.floor(Math.random() * shapes.length)];
+    }
+    case 'logdrum':
+      return pickMany([2, 3, 6, 7, 10, 11, 14, 15], between(3, 5));
+    case 'riser':
+      return [0];
     case 'kick': {
       const roll = Math.random();
       if (roll < 0.62) return [0, 4, 8, 12];
@@ -112,13 +140,6 @@ export function generateShuffleSteps(kinds: InstrumentKind[], bars = 1): number[
   const first = generateBar(kinds);
   const parts = Array.from({ length: bars }, (_, bar) => (bar % 2 === 0 ? first : varyBar(first, kinds)));
   return kinds.map((_, row) => parts.flatMap((part, bar) => part[row].map((step) => step + bar * STEPS)));
-}
-
-/** BPM choices for the Shuffle tool, spanning mellow keys loops to peak-time house. */
-export const SHUFFLE_TEMPOS = [88, 96, 102, 106, 112, 118, 122] as const;
-
-export function pickShuffleBpm(): number {
-  return SHUFFLE_TEMPOS[Math.floor(Math.random() * SHUFFLE_TEMPOS.length)];
 }
 
 /** Convenience wrapper for callers that hold Instrument objects. */

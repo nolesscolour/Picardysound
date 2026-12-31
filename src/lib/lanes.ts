@@ -88,7 +88,7 @@ export interface Lane {
 }
 
 /** Sounds offered to new layers, in an order that fills a track out well. */
-const SUGGESTED: InstrumentKind[] = ['pad', 'bass', 'organ', 'breath', 'piano', 'bells', 'drone', 'acid', 'kalimba', 'guitar', 'rain'];
+const SUGGESTED: InstrumentKind[] = ['pad', 'bass', 'epiano', 'strings', 'pluck', 'flute', 'bells', 'organ', 'sub', 'choir', 'acid', 'marimba', 'nylon'];
 
 /** Tuning that puts a sound on the home note, so a new layer always fits. */
 export function homePitch(kind: InstrumentKind, key: number): number {
@@ -311,7 +311,7 @@ export function shuffleLanes(current: Lane[], bars: number, feel: { key: number;
   const size = bars === 1 ? 8 : STEPS;
   return lanes.map((lane) => {
     const base = (getInstrument(lane.kind).baseMidi ?? 60) + lane.pitch;
-    const isBass = lane.kind === 'bass' || lane.kind === 'acid';
+    const isBass = getInstrument(lane.kind).category === 'bass';
     // Chords need the whole loop to go anywhere.
     const notes = Array.from({ length: whole / size }, (_, i) => ({
       start: i * size,

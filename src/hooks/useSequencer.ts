@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioEngine } from '../audio/engine';
 import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
+import { partOf } from '../data/shuffle';
 import { LanePlayer } from '../audio/lanePlayer';
 import { STOPPED, createHeadStore, type HeadStore } from '../lib/heads';
 import { cellNote, cueCellNote, cueLineChanges, heldLines, layersHaveSound, lineChanges, swingDelay, type PlaybackLayers } from '../lib/layers';
@@ -53,8 +54,9 @@ export interface SequencerApi {
 
 function velocityFor(inst: Instrument, step: number): number {
   const offbeat = step % 4 === 2;
-  switch (inst.kind) {
+  switch (partOf(inst.kind)) {
     case 'kick':
+    case 'kickBoom':
       return 1;
     case 'clap':
       return 0.96;

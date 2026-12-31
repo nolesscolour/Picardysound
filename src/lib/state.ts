@@ -11,6 +11,7 @@ import {
   type InstrumentKind,
 } from '../data/instruments';
 import { FINE, LANES, SHORTEST, addNote, coerceLanes, levelNote, resizeLane, tuneNote, type Lane } from './lanes';
+import { PIANO_RANGE, coercePiano, emptyPiano, resizePiano, withLine, type Piano } from './piano';
 import { LEVEL_MAX, LEVEL_REST, coerceLevel, levelOf, withLevel } from './level';
 
 export const STORAGE_KEY = 'picardy-state-v3';
@@ -58,6 +59,8 @@ export interface PatternSnapshot {
   chord: ChordMode;
   /** Held notes that play under the tiles. Up to sixteen layers, none until you add one. */
   lanes: Lane[];
+  /** One sound, any number of notes at once. */
+  piano: Piano;
 }
 
 /** Settings older loops never had, chosen so they sound exactly as they did. */
@@ -81,6 +84,7 @@ export function withBars(pattern: PatternSnapshot, bars: number): PatternSnapsho
     cellPitch: pattern.cellPitch.map(resize),
     cellLevel: pattern.cellLevel.map(resize),
     lanes: pattern.lanes.map((lane) => resizeLane(lane, from, bars * STEPS)),
+    piano: resizePiano(pattern.piano, from, bars * STEPS),
   };
 }
 
@@ -110,6 +114,7 @@ export interface PatternOptions {
   bars?: number;
   feel?: Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>;
   lanes?: Lane[];
+  piano?: Piano;
 }
 
 export function patternFromSteps(stepsByRow: number[][], bpm: number, options: PatternOptions = {}): PatternSnapshot {
@@ -129,7 +134,7 @@ export function patternFromSteps(stepsByRow: number[][], bpm: number, options: P
   const rowLevel = Array.from({ length: ROWS }, (_, row) => options.rowLevel?.[row] ?? LEVEL_REST);
   const cellLevel = Array.from({ length: ROWS }, () => Array<number | null>(length).fill(null));
   const { swing, key, scale, chord } = options.feel ?? LEGACY_FEEL;
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [] };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [], piano: options.piano ?? emptyPiano() };
 }
 
 export function createDefaultPattern(): PatternSnapshot {
@@ -153,6 +158,7 @@ export function patternFromShuffle(base: PatternSnapshot, stepsByRow: number[][]
     bars: barsIn(base),
     feel: base,
     lanes: base.lanes,
+    piano: base.piano,
   });
 }
 
@@ -254,7 +260,7 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const scale = isScaleId(candidate.scale) ? candidate.scale : LEGACY_FEEL.scale;
   const chord = isChordMode(candidate.chord) ? candidate.chord : LEGACY_FEEL.chord;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length) };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length), piano: coercePiano(candidate.piano, length) };
 }
 
 export function coerceAppState(raw: unknown): AppState | null {
@@ -290,10 +296,11 @@ export function saveStoredState(state: AppState): void {
 /* Share links — compact binary payload encoded as base64url in #p=   */
 /* ------------------------------------------------------------------ */
 
-export const SHARE_VERSION = 5;
-/** Version 4 had no volumes, and layers sat on the grid. Version 3 had no layers. Version 2 also had one bar and no feel settings. Links made with any of them must keep opening. */
+export const SHARE_VERSION = 6;
+/** Links made with any version since 2 must keep opening. Version 5 had no piano roll. */
+const NO_PIANO_VERSION = 5;
+/** Version 4 had no volumes, and layers sat on the grid. Version 3 had no layers. */
 const GRID_LANES_VERSION = 4;
-const NO_LANES_VERSION = 3;
 const LEGACY_SHARE_VERSION = 2;
 
 /** Bytes before the tile overrides, for a loop of `bars` bars. */
@@ -388,6 +395,15 @@ export function encodeShare(snapshot: PatternSnapshot): string {
   const levels = snapshot.cellLevel.flatMap((cells, row) => cells.flatMap((level, step) => (level === null ? [] : [[row, step, level]])));
   word(levels.length);
   levels.forEach((entry) => bytes.push(...entry));
+
+  const { piano } = snapshot;
+  bytes.push(instrumentIndex(piano.kind), piano.muted ? 1 : 0, levelOf(piano));
+  word(piano.notes.length);
+  piano.notes.forEach((note) => {
+    word(note.start / FINE);
+    word(note.length / FINE);
+    bytes.push(note.offset + PIANO_RANGE, levelOf(note));
+  });
   return toBase64Url(new Uint8Array(bytes));
 }
 
@@ -395,13 +411,13 @@ export function decodeShare(token: string): PatternSnapshot | null {
   const bytes = fromBase64Url(token);
   if (!bytes || bytes.length < 2) return null;
   const version = bytes[0];
-  if (version !== SHARE_VERSION && version !== GRID_LANES_VERSION && version !== NO_LANES_VERSION && version !== LEGACY_SHARE_VERSION) return null;
+  if (version < LEGACY_SHARE_VERSION || version > SHARE_VERSION) return null;
 
   // Reads past the end return -1, which every check below rejects.
   let cursor = 1;
   const next = () => (cursor < bytes.length ? bytes[cursor++] : -1);
   const word = () => next() | (next() << 8);
-  const levelled = version === SHARE_VERSION;
+  const levelled = version >= NO_PIANO_VERSION;
 
   const bpm = clamp(next(), BPM_MIN, BPM_MAX);
   let bars = 1;
@@ -453,7 +469,7 @@ export function decodeShare(token: string): PatternSnapshot | null {
   }
 
   const lanes: Lane[] = [];
-  if (levelled || version === GRID_LANES_VERSION) {
+  if (version >= GRID_LANES_VERSION) {
     const count = next();
     if (count < 0 || count > LANES) return null;
     for (let i = 0; i < count; i++) {
@@ -494,9 +510,29 @@ export function decodeShare(token: string): PatternSnapshot | null {
       cellLevel[row][step] = level === LEVEL_REST ? null : level;
     }
   }
+
+  let piano = emptyPiano();
+  if (version === SHARE_VERSION) {
+    const kind = INSTRUMENTS[next()]?.kind;
+    const muted = next();
+    const level = next();
+    const count = word();
+    if (!kind || muted < 0 || muted > 1 || !isLevel(level) || count < 0) return null;
+    piano = withLevel<Piano>({ ...emptyPiano(kind), muted: muted === 1 }, level);
+    for (let n = 0; n < count; n++) {
+      const start = word() * FINE;
+      const span = word() * FINE;
+      const offset = next() - PIANO_RANGE;
+      const noteLevel = next();
+      if (start < 0 || span < SHORTEST || !isLevel(noteLevel) || start + span > length || Math.abs(offset) > PIANO_RANGE) return null;
+      const added = withLine(piano, offset, (line) => levelNote(addNote(line, start, span, length), start, noteLevel));
+      if (added.notes.length === piano.notes.length) return null;
+      piano = added;
+    }
+  }
   if (cursor !== bytes.length) return null;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm, ...feel, lanes };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowLevel, cellLevel, bpm, ...feel, lanes, piano };
 }
 
 export function shareTokenFromHash(hash: string): string | null {

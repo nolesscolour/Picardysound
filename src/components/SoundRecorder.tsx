@@ -20,7 +20,12 @@ interface SoundRecorderProps {
   onClose: () => void;
 }
 
-type Stage = 'ready' | 'asking' | 'listening' | 'working' | 'shaping';
+type Stage = 'ready' | 'asking' | 'counting' | 'listening' | 'working' | 'shaping';
+
+/** Seconds between allowing the microphone and recording. */
+const COUNT = 3;
+/** Start a touch early, so a note sung right on the count keeps its beginning. The silence is trimmed anyway. */
+const EARLY = 0.2;
 
 const BARS = 120;
 /** Smallest piece of a recording worth keeping, as a fraction. */
@@ -96,6 +101,7 @@ export function SoundRecorder({ kind, onListen, onTake, onPlay, onDelete, onClos
   const dialogRef = useRef<HTMLDialogElement>(null);
   const recording = useSyncExternalStore(subscribeRecordings, () => getRecording(kind));
   const [stage, setStage] = useState<Stage>(recording ? 'shaping' : 'ready');
+  const [count, setCount] = useState(COUNT);
   const [error, setError] = useState<string | null>(null);
   const takeRef = useRef<Take | null>(null);
   const closedRef = useRef(false);
@@ -155,13 +161,54 @@ export function SoundRecorder({ kind, onListen, onTake, onPlay, onDelete, onClos
         return;
       }
       takeRef.current = take;
-      setStage('listening');
+      setCount(COUNT);
+      setStage('counting');
     } catch (reason) {
       listenRef.current(false);
       setError(describeMicError(reason));
       setStage(getRecording(kind) ? 'shaping' : 'ready');
     }
   };
+
+  const cancelCount = () => {
+    takeRef.current?.cancel();
+    takeRef.current = null;
+    listenRef.current(false);
+    setStage(getRecording(kind) ? 'shaping' : 'ready');
+  };
+
+  // Three, two, one. The level already moves, so you can see it hears you.
+  useEffect(() => {
+    if (stage !== 'counting') return;
+    const began = performance.now();
+    let frame = 0;
+    let shown = 0;
+    let begun = false;
+    const tick = () => {
+      const left = COUNT - (performance.now() - began) / 1000;
+      if (!begun && left <= EARLY) {
+        begun = true;
+        try {
+          takeRef.current?.begin();
+        } catch (reason) {
+          cancelCount();
+          setError(describeMicError(reason));
+          return;
+        }
+      }
+      if (left <= 0) {
+        setStage('listening');
+        return;
+      }
+      setCount(Math.ceil(left));
+      shown = Math.max(takeRef.current?.level() ?? 0, shown * 0.9);
+      if (meterRef.current) meterRef.current.style.transform = `scaleX(${shown})`;
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage]);
 
   // The level and the clock are painted directly: sixty redraws a second would fight the recording.
   useEffect(() => {
@@ -213,7 +260,7 @@ export function SoundRecorder({ kind, onListen, onTake, onPlay, onDelete, onClos
       }}
       onPointerDown={(event) => {
         // A press outside mustn't throw away a take that is running.
-        if (event.target === event.currentTarget && stage !== 'listening') close();
+        if (event.target === event.currentTarget && stage !== 'listening' && stage !== 'counting') close();
       }}
     >
       <div className="cueBody">
@@ -229,9 +276,16 @@ export function SoundRecorder({ kind, onListen, onTake, onPlay, onDelete, onClos
             <p>
               {stage === 'listening'
                 ? 'Listening. Silence before and after is cut for you.'
+                : stage === 'counting'
+                ? 'Get ready. The line moves when the microphone hears you.'
                 : `Sing a note, say a word or tap the table. Up to ${MAX_TAKE} seconds.`}
             </p>
-            {stage === 'listening' ? (
+            {stage === 'counting' ? (
+              <button type="button" className="bigRecord is-counting" onClick={cancelCount} aria-label={`Recording in ${count}. Press to cancel`}>
+                <strong key={count}>{count}</strong>
+                <span>Cancel</span>
+              </button>
+            ) : stage === 'listening' ? (
               <button type="button" className="bigRecord is-on" onClick={() => void finish()}>
                 <Square size={20} fill="currentColor" stroke="none" aria-hidden="true" />
                 Stop

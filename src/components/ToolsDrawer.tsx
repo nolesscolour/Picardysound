@@ -27,7 +27,7 @@ interface ToolsDrawerProps {
   onOpenCue: () => void;
   onOpenGuide: () => void;
   /** The page being edited decides what Clear clears. */
-  clearing: 'tiles' | 'layers';
+  clearing: 'tiles' | 'layers' | 'piano';
   /** A newer version has downloaded and is waiting for a reload. */
   updateReady: boolean;
   isFullscreen: boolean;
@@ -236,8 +236,8 @@ export function ToolsDrawer({
             <Eraser size={17} />
           </span>
           <span className="toolText">
-            <strong>{clearing === 'layers' ? 'Delete all layers' : 'Clear tiles'}</strong>
-            <small>{clearing === 'layers' ? 'Undo brings them back' : 'Keeps your sounds. Undo brings them back'}</small>
+            <strong>{clearing === 'layers' ? 'Delete all layers' : clearing === 'piano' ? 'Clear piano notes' : 'Clear tiles'}</strong>
+            <small>{clearing !== 'tiles' ? 'Undo brings them back' : 'Keeps your sounds. Undo brings them back'}</small>
           </span>
         </button>
 

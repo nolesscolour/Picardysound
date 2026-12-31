@@ -20,6 +20,10 @@ npm test          # unit tests (Vitest)
 
 **Layers.** For sounds that last. Press + to add a layer and pick its sound, up to sixteen. Drag along its line, and the sound starts and stops exactly where your finger does. Drag either end to stretch it, the middle to move it, or up and down to change its note. The ends of the chosen note can be caught from just outside it. Zoom in to work on fine edges, down to one beat across the screen, and drag the ruler to slide along the loop. Snap holds notes to the grid when you want that. Double-press or `Delete` removes a note. The ⋯ beside a layer changes its sound, duplicates, mutes or deletes it. Layers loop with the tiles, and Shuffle here writes chords in your key.
 
+**Piano.** A piano roll with one sound. Every note has its own row, high notes at the top, so notes can overlap and stack into chords. Drawing, stretching, Snap and zoom work as they do on Layers. Press a key at the side to hear it, and drag the keys to scroll. With a scale set, only its notes have rows. Record counts you in, then writes what you play on the keys, the computer keyboard or a MIDI keyboard. Shuffle writes chords and a tune.
+
+**Recording.** Every recording counts first. Pads, Keys and Piano count four beats out loud, or up to the next bar if the loop is already playing. The microphone counts three, two, one in silence, so the clicks don't end up in your take. Press again during a count to call it off.
+
 **Volume.** Press Volume, then drag any tile, note or pad up or down, or drag the name or number of a row or layer. 100% is normal, 200% is 12 dB up, 0% is silent. A tile's volume adds to its row's, and a note's to its layer's. Taps can't remove tiles while Volume is on. The Sound panel and the Layers bar have the same fader. The kick already sits near the limiter, so it gains less than other sounds; to bring it out, turn the others down.
 
 **Pads.** Sixteen pads, each with its own sound and note. In Tune, drag a pad up or down. Repeat rolls a held pad in time with the beat. Spread puts one sound on all sixteen pads, climbing through your scale. Record pads writes your hits onto the tiles, and one undo removes the take.
@@ -28,7 +32,7 @@ npm test          # unit tests (Vitest)
 
 **Keys.** On Layers, press Keys for a small keyboard that plays the chosen layer, several notes at once. With a scale set it only shows notes that fit. Record writes what you hold onto the lines, and chords spread over extra layers.
 
-**MIDI keyboards.** Tools, then MIDI keyboard. It plays the chosen layer on Layers, the chosen row on Beat, and notes 36 to 51 play the pads. Works in Chrome, Edge and desktop Firefox. Safari doesn't support MIDI on Mac, iPhone or iPad.
+**MIDI keyboards.** Tools, then MIDI keyboard. It plays the chosen layer on Layers, the piano on Piano, the chosen row on Beat, and notes 36 to 51 play the pads. Works in Chrome, Edge and desktop Firefox. Safari doesn't support MIDI on Mac, iPhone or iPad.
 
 **Sound panel.** Tempo, swing, loop length, tuning, key, scale, stab chord and volume. Sliders only move when you drag them, so a stray press changes nothing. Double-press one to reset it. With a scale set, every note lands in key; the kick keeps its own tuning. The Picardy ending turns the last stab of the loop into a major chord on the home note.
 
@@ -49,7 +53,7 @@ Everything saves on your device. **Share loop** copies a link with the tiles, la
 | `Q` to `P` | Hold for effects |
 | `Z` to `B` | Hold to loop a moment |
 | `1`–`4`, `Q`–`R`, `A`–`F`, `Z`–`V` | Play the pads, on the Pads page |
-| `A` to `'` | Play notes, with Keys open on Layers |
+| `A` to `'` | Play notes, on Piano or with Keys open on Layers |
 | Arrows | Move through tiles, or move and tune a held note |
 | `Shift` + `←` `→` | Stretch a held note |
 | `Alt` + `↑` `↓` | Tune a tile |
@@ -70,7 +74,7 @@ The app always fits the window. Press Hide controls, or swipe that bar down, and
 - **Held notes:** `src/audio/lanePlayer.ts` compares what each layer should hold with what is sounding, once per step, so edits work mid-note.
 - **Recordings:** `src/audio/recorder.ts` takes the sound, `src/audio/sampleMaths.ts` trims, finds the note and renders the shape, and `src/lib/recordings.ts` keeps them in IndexedDB.
 - **Smoothness:** the playhead lives outside React (`src/lib/heads.ts`), so playing never redraws the app.
-- **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 5; links from versions 2 to 4 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
+- **State:** `src/lib/state.ts` holds the pattern, validation and the binary share codec (version 6; links from versions 2 to 5 still open). Data is stored under `picardy-state-v3`, and older `grooveby-state-v2` saves load automatically.
 - **PWA:** installable manifest, generated service worker precaching the app shell and assets for offline use, app icons and favicon.
 - **Accessibility:** native buttons with `aria-pressed` state and descriptive tile labels, roving tab index, visible focus rings, labelled sliders with value text, live pitch readouts and toasts, focus-trapped dialogs (field guide, drawer, picker, row inspector relationship), `Esc` handling with focus restoration, and reduced-motion support.
 

@@ -139,6 +139,7 @@ kbd {
 .held,
 .pad,
 .noteKey,
+.pianoKey,
 .homeTray .is-on {
   --glow-sound: 0 0 9px color-mix(in srgb, var(--row-color) 65%, transparent), 0 0 32px color-mix(in srgb, var(--row-color) 48%, transparent);
 }
@@ -608,6 +609,7 @@ kbd {
 }
 
 .stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2555,6 +2557,248 @@ kbd {
 
 /* ------------------------------ sizes ------------------------------------ */
 
+/* -------------------------------- piano roll ------------------------------ */
+
+.piano {
+  --label-w: 92px;
+}
+
+.pianoBar {
+  position: static;
+  z-index: auto;
+  margin-top: 0;
+  padding-top: 0;
+}
+
+.pianoSound {
+  flex: none;
+  gap: 9px;
+  max-width: 210px;
+}
+
+.pianoSound i {
+  width: 3px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--row-color);
+}
+
+.pianoSound span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Rows scroll. The beat numbers stay put above them. */
+.pianoScroll {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-rows: max-content max-content;
+  grid-template-columns: var(--label-w) minmax(0, 1fr);
+  align-content: start;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.pianoScroll::-webkit-scrollbar {
+  display: none;
+}
+
+.pianoScroll .laneRuler {
+  --label-w: 92px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  padding-bottom: 4px;
+  background: var(--well);
+}
+
+.pianoKeys {
+  display: flex;
+  flex-direction: column;
+  padding-right: 6px;
+}
+
+.pianoKey {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--row);
+  padding: 0 9px;
+  border-radius: 0 3px 3px 0;
+  color: #57544d;
+  background: linear-gradient(90deg, #cfcabd, #e9e5da 70%, #d8d3c6);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 1;
+  /* A press plays, a drag scrolls. */
+  touch-action: pan-y;
+}
+
+.pianoKey.is-black {
+  margin-right: 20px;
+  color: #8d8a83;
+  background: linear-gradient(90deg, #141416, #2a2b2e 82%, #18191b);
+  box-shadow: inset 0 -1px 0 #000, inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+/* A dot in the colour of the sound marks home, the way the first fret dot does on a guitar. */
+.pianoKey.is-home::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--row-color);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.pianoKey kbd {
+  position: absolute;
+  left: 24px;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  opacity: 0.7;
+  text-transform: uppercase;
+}
+
+.pianoKey.is-down {
+  z-index: 1;
+  color: var(--ink);
+  background: var(--row-color);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), var(--glow-sound);
+}
+
+.pianoKey.is-down::before {
+  background: var(--ink);
+}
+
+.pianoGrid {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 2px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.pianoGrid::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #000 1px, transparent 1px) var(--shift) 0 / calc(var(--step) * 4) 100%,
+    linear-gradient(90deg, rgba(0, 0, 0, 0.42) 1px, transparent 1px) var(--shift) 0 / calc(var(--step) * var(--grid)) 100%;
+  pointer-events: none;
+}
+
+.pianoGrid b {
+  display: block;
+  height: var(--row);
+  background: var(--off);
+  box-shadow: inset 0 -1px 0 #101112;
+}
+
+.pianoGrid b.is-black {
+  background: #151618;
+}
+
+.pianoGrid b.is-home {
+  background: color-mix(in srgb, var(--row-color) 9%, var(--off));
+}
+
+.pianoGrid .held {
+  z-index: 1;
+  inset-block: auto;
+  top: calc(var(--place) * var(--row) + 1px);
+  height: calc(var(--row) - 2px);
+}
+
+.pianoGrid .held.is-selected {
+  z-index: 2;
+}
+
+.pianoGrid .laneHead {
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* ---------------------------------- count-in ------------------------------ */
+
+/* Stop stays in reach, and in sight, while the count runs. */
+.recordKey[aria-pressed='true'] {
+  position: relative;
+  z-index: 21;
+}
+
+.countIn {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  color: var(--warn);
+  background: rgba(10, 10, 11, 0.84);
+  pointer-events: none;
+}
+
+.countIn strong {
+  font-size: clamp(120px, 34vh, 280px);
+  font-weight: 560;
+  font-stretch: 118%;
+  line-height: 0.86;
+  letter-spacing: -0.04em;
+  text-shadow: 0 0 46px rgba(238, 106, 87, 0.5);
+  animation: countBeat 420ms ease-out;
+}
+
+.countIn span {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.bigRecord.is-counting {
+  flex-direction: column;
+  gap: 2px;
+  color: var(--warn);
+}
+
+.bigRecord.is-counting strong {
+  font-size: 58px;
+  font-weight: 560;
+  font-stretch: 118%;
+  line-height: 1;
+  animation: countBeat 420ms ease-out;
+}
+
+.bigRecord.is-counting span {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+@keyframes countBeat {
+  from {
+    opacity: 0.25;
+    transform: scale(1.14);
+  }
+}
+
 @media (max-width: 1240px) {
   .panelPage > section {
     padding-inline: 12px;
@@ -2579,6 +2823,20 @@ kbd {
 }
 
 @media (max-width: 1080px) {
+  .pianoBar {
+    flex-wrap: wrap;
+  }
+
+  /* Same height with or without a note chosen, or the rows would move under the finger. */
+  .pianoBar .noteBar,
+  .pianoBar .soundHint {
+    display: flex;
+    flex: 1 0 100%;
+    order: 1;
+    align-items: center;
+    height: var(--control);
+  }
+
   .soundHint {
     display: none;
   }
@@ -2914,21 +3172,86 @@ kbd {
 
 }
 
+@media (max-width: 620px) {
+  .piano,
+  .pianoScroll .laneRuler {
+    --label-w: 62px;
+  }
+
+  .pianoKey {
+    padding: 0 6px;
+  }
+
+  .pianoKey.is-black {
+    margin-right: 12px;
+  }
+
+  .pianoKey.is-home::before {
+    left: 6px;
+  }
+
+  .octaveKeys {
+    display: none;
+  }
+
+  .pianoSound {
+    max-width: 138px;
+    padding-inline: 11px;
+  }
+}
+
 @media (max-width: 380px) {
   .pageTabs button {
-    padding: 0 10px;
+    padding: 0 7px;
+  }
+
+  .pianoBar .laneExtras {
+    gap: 4px;
+  }
+
+  .pianoBar .laneExtras .key.hasText,
+  .pianoBar .laneExtras .key {
+    width: 38px;
+    min-width: 0;
+  }
+
+  .pianoSound {
+    max-width: 104px;
+    padding-inline: 9px;
   }
 
   .playKey {
-    width: 56px;
+    width: 52px;
   }
 
   .dockBar .key {
-    min-width: 42px;
+    min-width: 38px;
+  }
+
+  .pianoBar .soundHint {
+    font-size: 12px;
+  }
+
+  .pianoBar .noteBar {
+    gap: 4px;
+  }
+
+  .pianoBar .noteTools output {
+    min-width: 50px;
+  }
+
+  .dockBar .transport,
+  .dockBar .panelTabs {
+    gap: 4px;
+  }
+
+  .dockBar .transport .key.hasText {
+    width: 38px;
   }
 
   .panelTabs .key.hasText {
-    padding: 0 10px;
+    padding: 0 7px;
+    font-size: 13px;
   }
 
   .is-tall .boardGrid,
@@ -3085,5 +3408,32 @@ kbd {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Phones on their side: one line of tools, so the rows keep the height. */
+@media (max-height: 560px) and (min-width: 600px) {
+  .pianoBar {
+    flex-wrap: nowrap;
+  }
+
+  .pianoBar .noteBar,
+  .pianoBar .soundHint {
+    flex: 1 1 0;
+    order: 0;
+  }
+
+  .pianoBar .laneExtras .key span,
+  .octaveKeys {
+    display: none;
+  }
+
+  .pianoBar .laneExtras .key.hasText {
+    width: 42px;
+    padding: 0;
+  }
+
+  .pianoSound {
+    max-width: 128px;
   }
 }

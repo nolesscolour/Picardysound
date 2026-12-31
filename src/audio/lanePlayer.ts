@@ -1,6 +1,9 @@
 import { LANES } from '../lib/lanes';
+
 import type { LaneChange, SoundingLane } from '../lib/layers';
 import type { AudioEngine, Bus, HeldVoice } from './engine';
+
+const ALL_LAYERS = Array.from({ length: LANES }, (_, index) => index);
 
 /**
  * Keeps held voices in line with the layers, one step at a time. It compares what should
@@ -15,10 +18,11 @@ export class LanePlayer {
     private bus: Bus,
   ) {}
 
-  /** `timeAt` turns a place in the step, 0 to 1, into audio time. */
-  sync(changesFor: (lane: number) => LaneChange[], timeAt: (at: number) => number): void {
-    for (let lane = 0; lane < LANES; lane++) {
-      for (const { at, note } of changesFor(lane)) this.hold(lane, note, timeAt(at));
+  /** `lines` are the ones that may sound now; anything else still ringing is stopped. `timeAt` turns a place in the step, 0 to 1, into audio time. */
+  sync(changesFor: (line: number) => LaneChange[], timeAt: (at: number) => number, lines: number[] = ALL_LAYERS): void {
+    for (const line of this.voices.keys()) if (!lines.includes(line)) this.hold(line, null, timeAt(0));
+    for (const line of lines) {
+      for (const { at, note } of changesFor(line)) this.hold(line, note, timeAt(at));
     }
   }
 

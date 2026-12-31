@@ -23,20 +23,24 @@ const MOVES = [
     body: 'Open Layers, press + and drag along the line. The sound starts and stops exactly where you do. Drag either end to stretch it, its middle to move it, or up and down to change the note. Zoom in for fine edges, and drag the ruler to slide along. Snap holds everything to the grid.',
   },
   {
+    title: 'Write chords and tunes',
+    body: 'Open Piano. High notes are at the top, and every note has its own row, so stack rows for a chord. Press a key at the side to hear it and drag the keys to scroll. Record counts four beats, then writes what you play.',
+  },
+  {
     title: 'Set the volume',
     body: 'Press Volume, then drag any tile, note, pad or name up or down. 100% is normal and 200% is the loudest. Taps won’t remove tiles while it’s on. The same fader is in Sound.',
   },
   {
     title: 'Record your own sound',
-    body: 'Press the microphone on Pads or Layers, or Record a sound in any sound menu. Sing, speak or tap something. Silence is cut off and the note is found for you. Then trim it, reverse it, or change its tone, fade and grit.',
+    body: 'Press the microphone on Pads or Layers, or Record a sound in any sound menu. After three, two, one, sing, speak or tap something. Silence is cut off and the note is found for you. Then trim it, reverse it, or change its tone, fade and grit.',
   },
   {
     title: 'Play the keys',
-    body: 'Open Keys on Layers and play the chosen layer with as many fingers as you like. With a scale on, there are no wrong notes. Record writes what you hold onto the lines.',
+    body: 'Open Keys on Layers and play the chosen layer with as many fingers as you like. With a scale on, there are no wrong notes. Record counts you in, then writes what you hold onto the lines.',
   },
   {
     title: 'Play the pads',
-    body: 'Open Pads and tap. Switch to Tune and drag a pad to change its note, or spread one sound over all 16. Repeat rolls a held pad in time. Record pads writes your hits onto the tiles.',
+    body: 'Open Pads and tap. Switch to Tune and drag a pad to change its note, or spread one sound over all 16. Repeat rolls a held pad in time. Record pads counts four beats, then writes your hits onto the tiles.',
   },
   {
     title: 'Perform it',
@@ -58,7 +62,7 @@ const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['Q – P'], label: 'Hold for effects' },
   { keys: ['Z – B'], label: 'Hold to loop a moment' },
   { keys: ['1–4', 'to', 'Z–V'], label: 'Play pads, on the Pads page' },
-  { keys: ['A – \''], label: 'Play notes, with Keys open on Layers' },
+  { keys: ['A – \''], label: 'Play notes, on Piano or with Keys open on Layers' },
   { keys: ['←', '→', '↑', '↓'], label: 'Move through tiles, or move a held note' },
   { keys: ['Enter'], label: 'Turn a tile on or off' },
   { keys: ['Alt', '↑ ↓'], label: 'Tune a tile' },

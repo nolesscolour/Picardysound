@@ -16,10 +16,12 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## Architecture map
 
-- `src/App.tsx`: state and history wiring, page (`beat`/`layers`/`pads`) and panel state, previews, shortcuts, header, dock.
+- `src/App.tsx`: state and history wiring, page (`beat`/`layers`/`piano`/`pads`) and panel state, previews, shortcuts, header, dock.
 - `src/components/Home.tsx`: the way in. Shows when the app is opened, not on a refresh (`picardy-inside` in sessionStorage), and always for a shared link. The console stays mounted but `hidden` behind it, and shortcuts are off. The wordmark and Tools lead back.
 - `src/components/Board.tsx`: tile board. One DOM for both directions; `.is-tall` turns the grid on its side in CSS. Rows are memoised.
 - `src/components/LanesView.tsx`: the Layers page (called lanes in code). Starts empty; `+` adds a layer (up to 16) on the home note, `LaneMenu.tsx` holds its options and Delete. Rules live in `lib/lanes.ts`. Keep lines at least 38px tall: the owner plays this on an iPad.
+- `src/components/PianoView.tsx`, `lib/piano.ts`: the piano roll, one sound, every pitch its own row. See Piano below.
+- `src/hooks/useTimeline.ts`, `src/components/Timeline.tsx`: zoom, ruler, Snap and the note bar, shared by Layers and Piano. Change them once.
 - `src/components/PadsView.tsx`, `hooks/usePads.ts`, `lib/pads.ts`: 16 pads, each `{kind, offset}`; Play/Tune, repeat, sets, spread, recording to the board. The bank is stored under `picardy-pads-v1`, not in the loop or share links.
 - `src/components/Panel.tsx`: `SoundPanel` and `FxPanel`. Tune follows whatever is selected on the page (`tuneTarget` in `App.tsx`).
 - `src/components/Slider.tsx`: the only level control. Pressing never changes a value, only dragging does. Don't bring back knobs or jump-to-press sliders; the owner found them easy to mis-hit.
@@ -40,12 +42,12 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## State & share invariants (`src/lib/state.ts`)
 
-- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], rowLevel: number[10], cellLevel: (number|null)[10][16×bars], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16) }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
+- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], rowLevel: number[10], cellLevel: (number|null)[10][16×bars], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16), piano: Piano }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
 - Key, scale and chord apply at play time in `resolveNote` (`lib/layers.ts`, theory in `audio/harmony.ts`); stored offsets are never rewritten. Show and play notes through `resolveNote`, not raw offsets. The kick ignores the scale.
 - `AppState` adds `volume` (default `0.68`) and `hoverSound` (default `true`).
 - `STORAGE_KEY = 'picardy-state-v3'`, falling back to `LEGACY_STORAGE_KEY = 'grooveby-state-v2'` on read. Missing feel fields load as straight swing and scale `free`, so old loops sound unchanged; autosave writes the whole `AppState` via effect in `App.tsx`.
 - BPM bounds `BPM_MIN = 50`, `BPM_MAX = 128`; out-of-range values clamp.
-- Share codec version `5`; versions 2, 3 and 4 still decode (tests hold real old links). Byte layout: `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, level, noteCount (2), (start×32 (2), length×32 (2), offset+12, level)×n)×laneCount, rowLevel×10, cellLevelCount (2), (row, step, level)×n]`. An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
+- Share codec version `6`; versions 2 to 5 still decode (tests hold real old links). Byte layout: `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, level, noteCount (2), (start×32 (2), length×32 (2), offset+12, level)×n)×laneCount, rowLevel×10, cellLevelCount (2), (row, step, level)×n, piano]` (the piano block is at the end; see `encodeShare`). An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
 - Deliberately removed from v1: focus timer/session, presets, chime, `formatCountdown`, `useFocusTimer`, `presets.ts`, `MobileDeck`, left tool rail. `coerceAppState` ignores legacy `presetId`/`durationMin`. Do not reintroduce them; tests assert their absence.
 - Share links are origin-relative (`window.location.origin + pathname + search + #p=…`).
 
@@ -88,6 +90,19 @@ No linter is configured. `npm run build` is the type-check gate.
 - Drags keep the finger's distance from the edge it caught. Don't snap an edge to the finger.
 - The Layers bar keeps its height when a note is chosen, or the lines move under the finger.
 
+## Piano
+
+- Each pitch behaves like a one-line `Lane`: `lineOf` reads it, `withLine` writes it back. All rules for notes live in `lib/lanes.ts`; don't copy them.
+- Notes are identified by `{start, offset}`. Playback lines are numbered: layers 0 to 15, then `100 + offset` for the piano. `LanePlayer.sync` stops lines that disappear.
+- Rows are the notes of the scale. A note outside it keeps its stored offset, and sits and is named where it sounds (`inKey`, `rowOf`).
+- The bar must be the same height with and without a chosen note. The owner asked for this page to stay separate from Layers.
+
+## Count-in
+
+- Every recording counts first. `startFromTop(COUNT_BEATS * 4)` starts the clock at negative steps, where only clicks play. `position()` can therefore be negative.
+- With the loop already running, `takeFromRef` is the next bar line at least two beats away. `takeStep` drops anything earlier, but half a step early counts as on time.
+- The microphone counts 3, 2, 1 in silence, because clicks would be recorded. The mic is opened first, since browsers only ask during a press, and `begin()` starts the take.
+
 ## Recordings, keys and MIDI
 
 - `rec1` to `rec8` (`REC_KINDS`) are instrument kinds but are not in `INSTRUMENTS`, because that list is the share format. `ALL_INSTRUMENTS` has both. Run `withStandIns` before `encodeShare`; a recording must never reach the codec.
@@ -110,7 +125,8 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## Touch
 
-- `lib/touch.ts` blocks pinch zoom and gives every finger working buttons. Browsers only click for the first finger, and drop some taps that follow a drag. Surfaces that handle their own pointers go in `PLAYED`.
+- `lockZoom` in `lib/touch.ts` stops pinch, double tap and trackpad zoom, and puts the page back if it still happens. Text in inputs and selects must be at least 16px on touch screens, or Safari zooms in on focus and stays there.
+- `lib/touch.ts` also gives every finger working buttons. Browsers only click for the first finger, and drop some taps that follow a drag. Surfaces that handle their own pointers go in `PLAYED`.
 - Track gestures per `pointerId`. One shared ref lets a second finger cancel the first.
 - `beginGesture`/`releaseGesture` count fingers; everything while any finger is down is one undo. `endGesture` saves at once, so call it before single edits.
 - Leave real clicks alone where possible: the microphone and output pickers need one.

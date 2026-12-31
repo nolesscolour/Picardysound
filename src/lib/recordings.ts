@@ -1,6 +1,7 @@
 import { detectNote, findSound, PLAIN, type Shape } from '../audio/sampleMaths';
 import { clamp } from '../audio/theory';
 import { PITCH_RANGE, REC_KINDS, getInstrument, isRecKind, nameRecording, type InstrumentKind, type RecKind } from '../data/instruments';
+import { shiftPiano } from './piano';
 import type { Pad } from './pads';
 import type { PatternSnapshot } from './state';
 
@@ -192,7 +193,7 @@ const usesRecording = (only?: RecKind) => (kind: InstrumentKind) => (only ? kind
 /** Swap recordings for built-in sounds: all of them for a share link, or one that is being deleted. */
 export function withStandIns(pattern: PatternSnapshot, only?: RecKind): PatternSnapshot {
   const matches = usesRecording(only);
-  if (!pattern.rowInstruments.some(matches) && !pattern.lanes.some((lane) => matches(lane.kind))) return pattern;
+  if (!pattern.rowInstruments.some(matches) && !pattern.lanes.some((lane) => matches(lane.kind)) && !matches(pattern.piano.kind)) return pattern;
   const tune = (pitch: number, shift: number) => clamp(pitch + shift, -PITCH_RANGE, PITCH_RANGE);
   return {
     ...pattern,
@@ -205,6 +206,7 @@ export function withStandIns(pattern: PatternSnapshot, only?: RecKind): PatternS
       const { kind, shift } = standIn(lane.kind);
       return { ...lane, kind, pitch: tune(lane.pitch, shift) };
     }),
+    piano: matches(pattern.piano.kind) ? shiftPiano(pattern.piano, standIn(pattern.piano.kind).kind, standIn(pattern.piano.kind).shift) : pattern.piano,
   };
 }
 

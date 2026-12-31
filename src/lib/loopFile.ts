@@ -6,8 +6,8 @@ import { coerceAppState, type PatternSnapshot } from './state';
 
 /** First bytes of every file. The last one is the format version. */
 const MARK = [0x50, 0x49, 0x43, 0x41, 0x52, 0x44, 0x59];
-/** 2 added volumes and notes off the grid. Files from version 1 still open. */
-export const FILE_VERSION = 2;
+/** 2 added volumes and notes off the grid, 3 the piano roll. Older files still open. */
+export const FILE_VERSION = 3;
 export const FILE_EXTENSION = '.picardy';
 /** Eight full recordings come to about 6 MB. Anything much bigger was never ours, so it isn't even read. */
 export const MAX_FILE_BYTES = 24 * 1024 * 1024;
@@ -59,7 +59,7 @@ export function toPcm(data: Float32Array): Int16Array<ArrayBuffer> {
 
 /** Recordings that a loop or its pads actually play. */
 export function recordingsIn(pattern: PatternSnapshot, pads: Pad[]): RecKind[] {
-  const used = new Set<InstrumentKind>([...pattern.rowInstruments, ...pattern.lanes.map((lane) => lane.kind), ...pads.map((pad) => pad.kind)]);
+  const used = new Set<InstrumentKind>([...pattern.rowInstruments, ...pattern.lanes.map((lane) => lane.kind), pattern.piano.kind, ...pads.map((pad) => pad.kind)]);
   return REC_KINDS.filter((kind) => used.has(kind));
 }
 
@@ -159,6 +159,7 @@ export function moveSounds(pattern: PatternSnapshot, pads: Pad[], slots: Map<Ins
       ...pattern,
       rowInstruments: pattern.rowInstruments.map(move),
       lanes: pattern.lanes.map((lane) => ({ ...lane, kind: move(lane.kind) })),
+      piano: { ...pattern.piano, kind: move(pattern.piano.kind) },
     },
     pads: pads.map((pad) => ({ ...pad, kind: move(pad.kind) })),
   };

@@ -4,8 +4,10 @@ import { peakOf } from './sampleMaths';
 export const MAX_TAKE = 8;
 
 export interface Take {
-  /** Loudness right now, 0 to 1. */
+  /** Loudness right now, 0 to 1. Works before the take begins, so you can see the microphone hears you. */
   level: () => number;
+  /** Start keeping what is heard. The microphone is open before this. */
+  begin: () => void;
   /** Ends the take and hands back what was heard. */
   stop: () => Promise<{ data: Float32Array; rate: number }>;
   cancel: () => void;
@@ -37,7 +39,7 @@ function within<T>(work: Promise<T>, ms: number, step: string): Promise<T> {
   ]);
 }
 
-/** Start listening. Call straight from a press, because browsers only ask for the microphone then. */
+/** Open the microphone. Call straight from a press, because browsers only ask for the microphone then. */
 export async function startTake(engine: AudioEngine): Promise<Take> {
   const session = (navigator as AudioSessionNavigator).audioSession;
   const sessionBefore = session?.type;
@@ -104,8 +106,8 @@ export async function startTake(engine: AudioEngine): Promise<Take> {
     stream.getTracks().forEach((track) => track.stop());
   };
 
-  recorder.start();
   return {
+    begin: () => recorder.start(),
     level: () => {
       if (!meter) return 0;
       meter.node.getFloatTimeDomainData(meter.data);
@@ -126,10 +128,9 @@ export async function startTake(engine: AudioEngine): Promise<Take> {
         const part = sound.getChannelData(channel);
         for (let i = 0; i < mono.length; i++) mono[i] += part[i] / sound.numberOfChannels;
       }
-      // Leave out the taps on the start and stop buttons.
-      const head = Math.min(Math.floor(sound.sampleRate * 0.12), mono.length >> 3);
+      // Leave out the tap on the stop button. Nothing is pressed at the start: the count-in begins the take.
       const tail = Math.min(Math.floor(sound.sampleRate * 0.1), mono.length >> 3);
-      const data = mono.slice(head, mono.length - tail);
+      const data = mono.slice(0, mono.length - tail);
       if (peakOf(data) < 0.006) throw new Error('silence');
       return { data, rate: sound.sampleRate };
     },

@@ -1,5 +1,5 @@
 /** These start their work on the press itself, so they never need a click made for them. */
-const PLAYED = '[data-tile], .pad, .holdKey, .held, .noteKey, .panelHandle';
+const PLAYED = '[data-tile], .pad, .holdKey, .held, .noteKey, .pianoKey, .panelHandle';
 
 /**
  * The page never zooms. Safari ignores the viewport tag, so each way in is shut separately:

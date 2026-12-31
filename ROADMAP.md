@@ -5,6 +5,8 @@
 - Headphone cue in Safari and Chrome with real headphones, including Bluetooth timing.
 - Recording with a real iPad microphone, and how clean the takes are.
 - A real MIDI keyboard.
+- Pinch, double tap and typing in fields on a real iPad: the page must never zoom.
+- The count-in on a real iPad: does the first note land on the beat?
 - How the held layers and the new effects sound on real speakers.
 
 ## Ideas for beginners

@@ -20,6 +20,7 @@ import {
   createDefaultPattern,
 } from './state';
 import { DEFAULT_BPM, DEFAULT_ROW_INSTRUMENTS, INSTRUMENTS, ROWS, STEPS } from '../data/instruments';
+import type { Piano } from './piano';
 import type { Lane } from './lanes';
 import { SHUFFLE_TEMPOS } from '../data/shuffle';
 
@@ -27,8 +28,8 @@ function toToken(bytes: number[]): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** Row volumes, then no tile volumes. */
-const LEVELS = [...Array<number>(ROWS).fill(100), 0, 0];
+/** Row volumes, no tile volumes, then an empty piano roll. */
+const LEVELS = [...Array<number>(ROWS).fill(100), 0, 0, INSTRUMENTS.findIndex((inst) => inst.kind === 'piano'), 0, 100, 0, 0];
 
 function baseShareBytes(): number[] {
   return [
@@ -147,8 +148,35 @@ describe('share codec', () => {
     expect(loud.cellLevel[0][36]).toBe(200);
     expect(decodeShare(encodeShare(loud))).toEqual(loud);
     const tooLoud = baseShareBytes();
-    tooLoud[tooLoud.length - 3] = 201;
+    tooLoud[tooLoud.length - 8] = 201;
     expect(decodeShare(toToken(tooLoud))).toBeNull();
+  });
+
+  it('carries the piano roll, chords and all', () => {
+    const base = createDefaultPattern();
+    const piano: Piano = {
+      kind: 'bells',
+      muted: true,
+      level: 80,
+      notes: [
+        { start: 0, length: 8, offset: -24 },
+        { start: 0, length: 8.5, offset: 3, level: 150 },
+        { start: 0, length: 8, offset: 24 },
+        { start: 9.21875, length: 0.25, offset: 3 },
+      ],
+    };
+    const loop = { ...base, piano };
+    expect(decodeShare(encodeShare(loop))).toEqual(loop);
+    expect(decodeShare(encodeShare(withBars(loop, 4)))!.piano.notes).toHaveLength(16);
+    const cut = encodeShare(loop);
+    expect(decodeShare(cut.slice(0, cut.length - 4))).toBeNull();
+  });
+
+  it('opens links made before the piano roll', () => {
+    // Made by the build before this one.
+    const decoded = decodeShare('BWEyAgEAAgwMDAwMDAwMDAwREREREBAQEERERERJTElMAQEBAUBAQECIiIiIBAQEBAEBAQGCgoKCAAECBAUGBwkPEAAAAAABAAsOAIwCABcA7QAKIyABgAIPZGRkPGRkZGRkZGQBAAAEoA')!;
+    expect(decoded.lanes).toEqual([{kind: 'pad', pitch: 2, muted: false, level: 140, notes: [{start: 0.71875, length: 7.40625, offset: -2, level: 35}, {start: 9, length: 20, offset: 3}]}]);
+    expect([decoded.cellLevel[0][4], decoded.rowLevel[2], decoded.piano]).toEqual([160, 60, { kind: 'piano', muted: false, notes: [] }]);
   });
 
   it('opens links made before volumes existed, exactly as they were', () => {

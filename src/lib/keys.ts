@@ -33,12 +33,13 @@ export function noteKeys(feel: Feel, kind: InstrumentKind, wide: boolean, octave
 }
 
 /** Fold a note from a plugged-in keyboard into the range a sound can reach. */
-export function offsetForMidi(kind: InstrumentKind, key: number, midi: number): number {
+export function offsetForMidi(kind: InstrumentKind, key: number, midi: number, reach = PITCH_RANGE): number {
   const inst = getInstrument(kind);
-  const home = homePitch(kind, key);
+  // The piano roll's rows are centred on the sound itself, not on the key.
+  const home = reach === PITCH_RANGE ? homePitch(kind, key) : 0;
   let offset = midi - (inst.pitched ? (inst.baseMidi ?? 60) : 60);
-  while (offset > home + PITCH_RANGE) offset -= 12;
-  while (offset < home - PITCH_RANGE) offset += 12;
+  while (offset > home + reach) offset -= 12;
+  while (offset < home - reach) offset += 12;
   return offset;
 }
 

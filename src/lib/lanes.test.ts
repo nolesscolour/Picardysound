@@ -3,7 +3,7 @@ import { LanePlayer } from '../audio/lanePlayer';
 import type { AudioEngine } from '../audio/engine';
 import { addNote, coerceLanes, homePitch, lengthLabel, levelNote, moveNote, newLane, resizeLane, shuffleLanes, stretchEnd, stretchStart, suggestKind, toFine, tuneNote, type Lane } from './lanes';
 import { getInstrument } from '../data/instruments';
-import { cueLaneChanges, laneChanges, layersHaveSound, resolveKind } from './layers';
+import { cueLineChanges, laneChanges, layersHaveSound, resolveKind } from './layers';
 import { PADS, recordPad, rowForPad, spreadPads } from './pads';
 import { createDefaultPattern, patternFromSteps, withBars } from './state';
 
@@ -148,8 +148,8 @@ describe('playing layers', () => {
     const live = patternFromSteps([], 100);
     expect(layersHaveSound({ live: withLane(addNote(empty(), 0, 4, 16)), cue: null, soloRow: null })).toBe(true);
     expect(layersHaveSound({ live, cue, soloRow: null })).toBe(false);
-    expect(cueLaneChanges({ live, cue, soloRow: null, soloLane: 0 }, 0, 1)[0].note?.kind).toBe('pad');
-    expect(cueLaneChanges({ live, cue, soloRow: 2 }, 0, 1)).toEqual([{ at: 0, note: null }]);
+    expect(cueLineChanges({ live, cue, soloRow: null, soloLane: 0 }, 0, 1)[0].note?.kind).toBe('pad');
+    expect(cueLineChanges({ live, cue, soloRow: 2 }, 0, 1)).toEqual([{ at: 0, note: null }]);
   });
 });
 

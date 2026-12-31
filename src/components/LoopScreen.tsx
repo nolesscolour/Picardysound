@@ -2,6 +2,7 @@ import { memo, useSyncExternalStore, type CSSProperties } from 'react';
 import { ROWS, getInstrument } from '../data/instruments';
 import { barsIn, stepsIn, type PatternSnapshot } from '../lib/state';
 import type { HeadStore } from '../lib/heads';
+import { PIANO_RANGE } from '../lib/piano';
 
 const LoopMap = memo(function LoopMap({ pattern }: { pattern: PatternSnapshot }) {
   const steps = stepsIn(pattern);
@@ -20,6 +21,17 @@ const LoopMap = memo(function LoopMap({ pattern }: { pattern: PatternSnapshot })
           />
         )),
       )}
+      {pattern.piano.notes.map((note) => (
+        <rect
+          key={`${note.offset}-${note.start}`}
+          x={note.start + 0.08}
+          y={((PIANO_RANGE - note.offset) / (PIANO_RANGE * 2)) * (ROWS - 0.4)}
+          width={Math.max(0.2, note.length - 0.16)}
+          height={0.4}
+          fill={getInstrument(pattern.piano.kind).color}
+          opacity={pattern.piano.muted ? 0.15 : 0.7}
+        />
+      ))}
       {pattern.tiles.map((cells, row) =>
         cells.map((on, step) =>
           on ? (

@@ -1,7 +1,8 @@
 import { snapToScale, voiceStabChord } from '../audio/harmony';
 import { getInstrument, type InstrumentKind } from '../data/instruments';
-import { noteAt, type HeldNote } from './lanes';
+import { LANES, noteAt, type HeldNote, type Lane } from './lanes';
 import { LEVEL_REST, gainOf, levelOf } from './level';
+import { lineOf } from './piano';
 import { stepsIn, type PatternSnapshot } from './state';
 
 /** `live` is what the room hears. `cue` is the draft in the headphones, or null when cue is off. */
@@ -12,6 +13,8 @@ export interface PlaybackLayers {
   soloRow: number | null;
   /** When set, the headphones hear only this layer. */
   soloLane?: number | null;
+  /** The headphones hear only the piano roll. */
+  soloPiano?: boolean;
 }
 
 export interface PlayedNote {
@@ -59,7 +62,10 @@ export interface LaneChange {
 
 /** What a layer does during one step: what it holds as the step begins, then every start and stop inside it. */
 export function laneChanges(pattern: PatternSnapshot, index: number, step: number, ignoreMute = false): LaneChange[] {
-  const lane = pattern.lanes[index];
+  return changesOf(pattern, pattern.lanes[index], step, ignoreMute);
+}
+
+function changesOf(pattern: PatternSnapshot, lane: Lane | undefined, step: number, ignoreMute: boolean): LaneChange[] {
   if (!lane || (lane.muted && !ignoreMute)) return [{ at: 0, note: null }];
   const loop = stepsIn(pattern);
   const local = step % loop;
@@ -79,6 +85,20 @@ export function laneChanges(pattern: PatternSnapshot, index: number, step: numbe
   return changes;
 }
 
+/** Held lines are numbered: layers first, then one for every pitch of the piano roll. */
+const PIANO_LINE = 100;
+
+/** Every held line a loop has. */
+export function heldLines(pattern: PatternSnapshot): number[] {
+  const pitches = new Set(pattern.piano.notes.map((note) => note.offset));
+  return [...pattern.lanes.keys(), ...[...pitches].map((offset) => PIANO_LINE + offset)];
+}
+
+export function lineChanges(pattern: PatternSnapshot, line: number, step: number, ignoreMute = false): LaneChange[] {
+  if (line < LANES) return laneChanges(pattern, line, step, ignoreMute);
+  return changesOf(pattern, lineOf(pattern.piano, line - PIANO_LINE), step, ignoreMute);
+}
+
 /** Note to play for a cell, or null when silent. `step` may run past the end; it wraps. */
 export function cellNote(pattern: PatternSnapshot, row: number, step: number, ignoreMute = false): PlayedNote | null {
   const local = step % stepsIn(pattern);
@@ -90,15 +110,16 @@ export function cellNote(pattern: PatternSnapshot, row: number, step: number, ig
 /** Soloing a muted row still plays it, so you can check it before bringing it in. */
 export function cueCellNote(layers: PlaybackLayers, row: number, step: number): PlayedNote | null {
   if (!layers.cue) return null;
-  if (typeof layers.soloLane === 'number') return null;
+  if (typeof layers.soloLane === 'number' || layers.soloPiano) return null;
   if (layers.soloRow !== null && layers.soloRow !== row) return null;
   return cellNote(layers.cue, row, step, layers.soloRow === row);
 }
 
-export function cueLaneChanges(layers: PlaybackLayers, lane: number, step: number): LaneChange[] {
-  const solo = typeof layers.soloLane === 'number';
-  if (!layers.cue || layers.soloRow !== null || (solo && layers.soloLane !== lane)) return [{ at: 0, note: null }];
-  return laneChanges(layers.cue, lane, step, solo);
+export function cueLineChanges(layers: PlaybackLayers, line: number, step: number): LaneChange[] {
+  const solo = typeof layers.soloLane === 'number' || Boolean(layers.soloPiano);
+  const chosen = layers.soloPiano ? line >= LANES : layers.soloLane === line;
+  if (!layers.cue || layers.soloRow !== null || (solo && !chosen)) return [{ at: 0, note: null }];
+  return lineChanges(layers.cue, line, step, solo);
 }
 
 /** Seconds to push back every second 16th. 50 is straight, 66 is close to triplets. */
@@ -109,13 +130,15 @@ export function swingDelay(step: number, stepDur: number, swing: number): number
 export function hasSound(pattern: PatternSnapshot): boolean {
   return (
     pattern.tiles.some((cells, row) => !pattern.rowMuted[row] && cells.some(Boolean)) ||
-    pattern.lanes.some((lane) => !lane.muted && lane.notes.length > 0)
+    pattern.lanes.some((lane) => !lane.muted && lane.notes.length > 0) ||
+    (!pattern.piano.muted && pattern.piano.notes.length > 0)
   );
 }
 
 export function layersHaveSound(layers: PlaybackLayers): boolean {
   if (hasSound(layers.live)) return true;
   if (!layers.cue) return false;
+  if (layers.soloPiano) return layers.cue.piano.notes.length > 0;
   if (typeof layers.soloLane === 'number') return (layers.cue.lanes[layers.soloLane]?.notes.length ?? 0) > 0;
   if (layers.soloRow !== null) return layers.cue.tiles[layers.soloRow].some(Boolean);
   return hasSound(layers.cue);

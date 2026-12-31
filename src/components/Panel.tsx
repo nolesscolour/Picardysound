@@ -19,6 +19,8 @@ export interface TuneTarget {
   color: string;
   note: string;
   value: number;
+  /** Furthest it can be tuned either way. */
+  range?: number;
   scopes?: { id: string; label: string; active: boolean; disabled?: boolean; onPick: () => void }[];
   onChange: (value: number) => void;
   onNudge: (direction: 1 | -1) => void;
@@ -29,8 +31,8 @@ export interface TuneTarget {
 
 interface SoundPanelProps {
   pattern: PatternSnapshot;
-  /** Null when the page has nothing to tune yet. */
-  tune: TuneTarget | null;
+  /** A sentence instead, when the page has nothing to tune yet. */
+  tune: TuneTarget | string;
   volume: number;
   muted: boolean;
   /** Headphone level, or null while cue is off. */
@@ -106,7 +108,7 @@ export function SoundPanel({
         </div>
       </section>
 
-      {tune ? (
+      {typeof tune !== 'string' ? (
       <section aria-label="Tune">
         <div className="tuneHead">
           <span className="tuneName" style={{ color: tune.color }}>
@@ -127,8 +129,8 @@ export function SoundPanel({
           label="Tune"
           valueText={tune.value === 0 ? 'Original' : formatSigned(tune.value)}
           value={tune.value}
-          min={-PITCH_RANGE}
-          max={PITCH_RANGE}
+          min={-(tune.range ?? PITCH_RANGE)}
+          max={tune.range ?? PITCH_RANGE}
           rest={0}
           accent={tune.color}
           onChange={tune.onChange}
@@ -164,7 +166,7 @@ export function SoundPanel({
       </section>
       ) : (
         <section aria-label="Tune">
-          <p className="tuneEmpty">Add a layer to tune it.</p>
+          <p className="tuneEmpty">{tune}</p>
         </section>
       )}
 

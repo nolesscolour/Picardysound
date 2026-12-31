@@ -3,7 +3,7 @@ import { getAudioEngine } from '../audio/engine';
 import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
 import { LanePlayer } from '../audio/lanePlayer';
 import { STOPPED, createHeadStore, type HeadStore } from '../lib/heads';
-import { cellNote, cueCellNote, cueLaneChanges, laneChanges, layersHaveSound, swingDelay, type PlaybackLayers } from '../lib/layers';
+import { cellNote, cueCellNote, cueLineChanges, heldLines, layersHaveSound, lineChanges, swingDelay, type PlaybackLayers } from '../lib/layers';
 import { rollStep, type Roll } from '../lib/roll';
 import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
@@ -36,12 +36,12 @@ export interface SequencerApi {
   isPlaying: boolean;
   /** Where playback is. Subscribe to it; it never redraws React by itself. */
   heads: HeadStore;
-  /** Step closest to what you are hearing now, or null when stopped. */
+  /** Step closest to what you are hearing now, or null when stopped. Negative during a count-in. */
   nearestStep: () => number | null;
   /** The same, between steps. */
   position: () => number | null;
-  /** Start from step 0 (restarts if already playing). Returns true if playback started. */
-  startFromTop: () => Promise<boolean>;
+  /** Start from step 0 (restarts if already playing), after `countIn` steps with nothing but clicks. Returns true if playback started. */
+  startFromTop: (countIn?: number) => Promise<boolean>;
   /** Resume from the paused step, or start from the top when stopped. */
   resumeOrStart: () => Promise<boolean>;
   toggle: () => Promise<void>;
@@ -100,11 +100,16 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     const now = ctx.currentTime;
 
     runSteps(clockRef.current, now, now + 0.12, (step, time, late) => {
-      if (step % STEPS === 0) optionsRef.current.onBar?.();
+      if (step >= 0 && step % STEPS === 0) optionsRef.current.onBar?.();
       const layers = optionsRef.current.getLayers();
       // Both mixes share the room's tempo; a draft tempo takes effect when it is dropped.
       const stepDur = 60 / layers.live.bpm / 4;
       if (late) return stepDur;
+      // Before the loop: only the count-in is heard.
+      if (step < 0) {
+        optionsRef.current.onSchedule?.(step, time, stepDur);
+        return stepDur;
+      }
       const liveStep = rollStep(step, optionsRef.current.getRoll?.() ?? null);
       optionsRef.current.onSchedule?.(step, time, stepDur);
 
@@ -145,8 +150,8 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
         const to = time + stepDur + swingDelay(step + 1, stepDur, swing);
         return (at: number) => from + at * (to - from);
       };
-      held.live.sync((lane) => laneChanges(layers.live, lane, liveStep), within(layers.live.swing));
-      held.cue.sync((lane) => cueLaneChanges(layers, lane, step), within((layers.cue ?? layers.live).swing));
+      held.live.sync((line) => lineChanges(layers.live, line, liveStep), within(layers.live.swing), heldLines(layers.live));
+      held.cue.sync((line) => cueLineChanges(layers, line, step), within((layers.cue ?? layers.live).swing), layers.cue ? heldLines(layers.cue) : []);
 
       queueRef.current.push({ step, liveStep, time, stepDur });
       if (queueRef.current.length > 16) queueRef.current.splice(0, queueRef.current.length - 16);
@@ -193,19 +198,6 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     rafRef.current = requestAnimationFrame(animate);
   }, [animate, engine, scheduleAhead, stopAnimation, stopTicker]);
 
-  const pause = useCallback(() => {
-    if (modeRef.current !== 'playing') return;
-    modeRef.current = 'paused';
-    stopTicker();
-    stopAnimation();
-    queueRef.current = [];
-    heads.set(STOPPED);
-    held.live.stopAll();
-    held.cue.stopAll();
-    engine.stopRinging();
-    setIsPlaying(false);
-  }, [engine, heads, held, stopAnimation, stopTicker]);
-
   const stop = useCallback(() => {
     modeRef.current = 'stopped';
     clockRef.current = { step: 0, time: 0 };
@@ -219,9 +211,27 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     setIsPlaying(false);
   }, [engine, heads, held, stopAnimation, stopTicker]);
 
+  const pause = useCallback(() => {
+    if (modeRef.current !== 'playing') return;
+    // Paused in the middle of a count-in: there is nothing to go back to.
+    if (clockRef.current.step < 0) {
+      stop();
+      return;
+    }
+    modeRef.current = 'paused';
+    stopTicker();
+    stopAnimation();
+    queueRef.current = [];
+    heads.set(STOPPED);
+    held.live.stopAll();
+    held.cue.stopAll();
+    engine.stopRinging();
+    setIsPlaying(false);
+  }, [engine, heads, held, stop, stopAnimation, stopTicker]);
+
   const hasNotes = useCallback(() => layersHaveSound(optionsRef.current.getLayers()) || Boolean(optionsRef.current.canRunEmpty?.()), []);
 
-  const startFromTop = useCallback(async (): Promise<boolean> => {
+  const startFromTop = useCallback(async (countIn = 0): Promise<boolean> => {
     if (!hasNotes()) {
       optionsRef.current.onEmpty();
       return false;
@@ -236,10 +246,13 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     stopTicker();
     stopAnimation();
     queueRef.current = [];
-    clockRef.current = { step: 0, time: ctx.currentTime + 0.075 };
+    heads.set(STOPPED);
+    held.live.stopAll();
+    held.cue.stopAll();
+    clockRef.current = { step: -countIn, time: ctx.currentTime + 0.075 };
     beginPlaying();
     return true;
-  }, [beginPlaying, engine, hasNotes, stopAnimation, stopTicker]);
+  }, [beginPlaying, engine, hasNotes, heads, held, stopAnimation, stopTicker]);
 
   const resumeOrStart = useCallback(async (): Promise<boolean> => {
     if (modeRef.current === 'playing') return true;
@@ -300,7 +313,7 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     const stepDur = 60 / optionsRef.current.getLayers().live.bpm / 4;
     // Judge the hit against what was in your ears, not what was being sent to the speakers.
     const heard = ctx.currentTime - engine.getSyncDelay() - (ctx.outputLatency || ctx.baseLatency || 0);
-    return Math.max(0, clockRef.current.step - (clockRef.current.time - heard) / stepDur);
+    return clockRef.current.step - (clockRef.current.time - heard) / stepDur;
   }, [engine]);
   const nearestStep = useCallback((): number | null => {
     const at = position();

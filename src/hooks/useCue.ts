@@ -32,8 +32,8 @@ interface CueOptions {
   /** The pattern being edited. */
   draftRef: RefObject<PatternSnapshot>;
   draft: PatternSnapshot;
-  /** What Solo isolates: the selected row or layer. */
-  soloTarget: { row: number } | { lane: number };
+  /** What Solo isolates: the selected row, the selected layer or the piano roll. */
+  soloTarget: { row: number } | { lane: number } | 'piano';
   onDropped: () => void;
   onLost: (loss: OutputLoss) => void;
 }
@@ -52,10 +52,11 @@ export function useCue({ draftRef, draft, soloTarget, onDropped, onLost }: CueOp
   const [prefs, setPrefs] = useState(loadPrefs);
   const liveRef = useRef<PatternSnapshot | null>(null);
   const armedRef = useRef(false);
-  const soloRef = useRef<Pick<PlaybackLayers, 'soloRow' | 'soloLane'>>({ soloRow: null, soloLane: null });
+  const soloRef = useRef<Pick<PlaybackLayers, 'soloRow' | 'soloLane' | 'soloPiano'>>({ soloRow: null, soloLane: null });
   soloRef.current = {
-    soloRow: solo && 'row' in soloTarget ? soloTarget.row : null,
-    soloLane: solo && 'lane' in soloTarget ? soloTarget.lane : null,
+    soloRow: solo && soloTarget !== 'piano' && 'row' in soloTarget ? soloTarget.row : null,
+    soloLane: solo && soloTarget !== 'piano' && 'lane' in soloTarget ? soloTarget.lane : null,
+    soloPiano: solo && soloTarget === 'piano',
   };
   const callbacksRef = useRef({ onDropped, onLost });
   callbacksRef.current = { onDropped, onLost };

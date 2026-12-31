@@ -20,7 +20,7 @@ const MOVES = [
   },
   {
     title: 'Start from a style',
-    body: 'Press Styles on Beat for a whole loop: house, afro house, techno, hip-hop, R&B and more. Change anything you like. The same styles narrow the list in every sound menu.',
+    body: 'Press New beat and choose a style for a whole loop: house, afro house, techno, hip-hop, R&B and more. Change anything you like. The same styles narrow the list in every sound menu.',
   },
   {
     title: 'Hold a sound under the beat',
@@ -55,8 +55,12 @@ const MOVES = [
     body: 'Open Pads and tap. Switch to Tune and drag a pad to change its note, or spread one sound over all 16. Repeat rolls a held pad in time. Record pads counts four beats, then writes your hits onto the tiles.',
   },
   {
-    title: 'Perform it',
-    body: 'In Effects, hold a loop key to repeat a moment. Let go and the beat carries on where it would have been. Hold Build and release it for a drop. Amount sets how strong effects are.',
+    title: 'Add effects to one page',
+    body: 'Effects change the page you’re on, and stay on until you press them again. Echo on Layers leaves your drums dry, and Pump on Layers makes them duck to the beat. A small light on a page’s name means something is on.',
+  },
+  {
+    title: 'Perform on everything',
+    body: 'In Effects, choose Everything, or open Master. There, effects and loop keys last while you hold them. Let go and the beat carries on where it would have been. Hold Build and release it for a drop. Keep on switches between holding and staying on.',
   },
   {
     title: 'Cue, then drop',
@@ -71,8 +75,8 @@ const MOVES = [
 const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['Space'], label: 'Play / pause' },
   { keys: ['H'], label: 'Hide or show the controls' },
-  { keys: ['Q – P'], label: 'Hold for effects' },
-  { keys: ['Z – B'], label: 'Hold to loop a moment' },
+  { keys: ['Q – P'], label: 'Effects, on this page or on everything' },
+  { keys: ['Z – B'], label: 'Loop a moment' },
   { keys: ['1–4', 'to', 'Z–V'], label: 'Play pads, on the Pads page' },
   { keys: ['A – \''], label: 'Play notes, on Piano or with Keys open on Layers' },
   { keys: ['←', '→', '↑', '↓'], label: 'Move through tiles, or move a held note' },

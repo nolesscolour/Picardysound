@@ -61,10 +61,10 @@ describe('instrument library', () => {
   const kick = getInstrument('kick');
 
   it('ships unique voices in every family', () => {
-    expect(INSTRUMENTS).toHaveLength(66);
-    expect(new Set(INSTRUMENTS.map((inst) => inst.id)).size).toBe(66);
-    expect(new Set(INSTRUMENTS.map((inst) => inst.short)).size).toBe(66);
-    expect(INSTRUMENTS.filter((inst) => inst.category === 'drums')).toHaveLength(17);
+    expect(INSTRUMENTS).toHaveLength(109);
+    expect(new Set(INSTRUMENTS.map((inst) => inst.id)).size).toBe(109);
+    expect(new Set(INSTRUMENTS.map((inst) => inst.short)).size).toBe(109);
+    expect(INSTRUMENTS.filter((inst) => inst.category === 'drums')).toHaveLength(26);
     expect(Object.keys(CATEGORY_LABELS)).toEqual(['yours', 'drums', 'perc', 'bass', 'keys', 'lead', 'pads']);
     expect(instrumentsInCategory('bass').slice(0, 2).map((inst) => inst.id)).toEqual(['acid', 'bass']);
     expect(isInstrumentKind('acid')).toBe(true);

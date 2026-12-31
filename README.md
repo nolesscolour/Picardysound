@@ -1,6 +1,6 @@
 # Picardysound — Pocket groovebox
 
-Picardysound is a small, warm, tactile groovebox that lives in the browser: paint a beat on tiles, hold long sounds under it, play sixteen pads on top, and share the loop as a link. Loops run 1, 2 or 4 bars with 66 sounds, at 40 to 300 BPM. Everything is synthesised in the browser with the native Web Audio API.
+Picardysound is a small, warm, tactile groovebox that lives in the browser: paint a beat on tiles, hold long sounds under it, play sixteen pads on top, and share the loop as a link. Loops run 1, 2 or 4 bars with 109 sounds, at 40 to 300 BPM. Everything is synthesised in the browser with the native Web Audio API.
 
 ## Run it
 
@@ -14,7 +14,7 @@ npm test          # unit tests (Vitest)
 
 ## How to play
 
-**Home.** Opening the app shows your loop running past as light. Keep going, or start a new beat. A shared link opens with Play it. Press the name at the top, or Tools, then Home page, to come back.
+**Home.** Opening the app shows your loop running past as light, or a house beat if there isn't much of yours yet. Keep going, or press New beat to start empty or from a style. A shared link opens with Play it. Press the name at the top, or Tools, then Home page, to come back.
 
 **Beat.** Ten rows of sounds, sixteen steps to a bar. Tap or drag to place tiles. Drag a lit tile up or down to change its note, or sideways to erase. Press a sound's name to swap it, its note to tune the row, or `M` to mute it.
 
@@ -34,7 +34,7 @@ npm test          # unit tests (Vitest)
 
 **Repeats.** A layer, or the piano, can start again sooner than the loop. Its first round is solid and the repeats are faint, and you can edit any of them. The ⟲ key changes the length.
 
-**Styles.** On the home page and on Beat. Each of the nine loads a whole loop: beat, layers, a tune, tempo and scale. Undo brings yours back. The sound menu can be narrowed to the same styles.
+**New beat.** On the home page and on Beat. Start empty, or from one of nine styles. Each style loads a whole loop: beat, layers, a tune, tempo and scale. Undo brings yours back. The sound menu can be narrowed to the same styles, and its family row jumps to drums, bass, keys and so on.
 
 **Master.** Press the picture of your loop beside the play button. It lists everything by page with volume, mute and solo, and a name takes you to it. Solo is for listening and isn't saved. Each page also has its own Mute.
 
@@ -42,7 +42,9 @@ npm test          # unit tests (Vitest)
 
 **Sound panel.** Tempo, swing, loop length, tuning, key, scale, stab chord and volume. Sliders only move when you drag them, so a stray press changes nothing. Double-press one to reset it. With a scale set, every note lands in key; the kick keeps its own tuning. The Picardy ending turns the last stab of the loop into a major chord on the home note.
 
-**Effects panel.** Hold a Loop key to repeat a moment; let go and the beat carries on where it would have been. Hold Echo, Space, No bass, Grit, Swirl, Chop, Wobble, Pump, Build or Brake. Amount sets their strength and Keep on latches them. None of it is saved into the loop.
+**Effects panel.** Effects belong to the page you're on: Beat, Layers, Piano and Pads each have their own Loop keys, Filter, Echo, Space, No bass, Grit, Swirl, Chop, Wobble, Pump, Build, Brake and Amount. Everything, or opening Master, puts them on the whole room, after the pages' own. On a page they stay on until pressed again; on Everything they last while held. Keep on switches between the two. Loop keys repeat a moment, and the beat carries on afterwards where it would have been. A light on a page's name means something is on, and Master lists what. None of it is saved into the loop, and a new beat starts without any.
+
+**Heavy loops.** If a loop asks for more than the device can play, new notes are skipped until it keeps up, and a message says so. The beat stays in time.
 
 **Headphone cue.** The Cue key sits beside Play. It asks which outputs to use the first time, and after that one press turns it on or off. Hear your edits before the room does, using two outputs or a DJ splitter cable. Drop swaps them in on the next bar. Two outputs need Safari 18.4+, or desktop Chrome, Edge or Firefox.
 
@@ -56,8 +58,8 @@ Everything saves on your device. **Share loop** copies a link with the tiles, la
 | --- | --- |
 | `Space` | Play / pause |
 | `H` | Hide or show the controls |
-| `Q` to `P` | Hold for effects |
-| `Z` to `B` | Hold to loop a moment |
+| `Q` to `P` | Effects, on this page or on everything |
+| `Z` to `B` | Loop a moment |
 | `1`–`4`, `Q`–`R`, `A`–`F`, `Z`–`V` | Play the pads, on the Pads page |
 | `A` to `'` | Play notes, on Piano or with Keys open on Layers |
 | Arrows | Move through tiles, or move and tune a held note |

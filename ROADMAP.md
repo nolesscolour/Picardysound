@@ -13,6 +13,8 @@
 
 ## Ideas for beginners
 
+- Speed per sound: half, normal or double, always locked to the main tempo.
+- Save page effects into the loop, so links and files carry them.
 - Song mode: save a few loops as scenes and switch between them on the next bar.
 - Download the loop or a live take as audio.
 - One Energy control that thins the beat out or fills it in.

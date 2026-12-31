@@ -5,6 +5,7 @@ import { spanOf } from '../lib/lanes';
 import type { Solo } from '../lib/layers';
 import { LEVEL_MAX, LEVEL_REST, levelOf } from '../lib/level';
 import { stepsIn, type PatternSnapshot } from '../lib/state';
+import type { Scope } from '../lib/zones';
 import { PanelHandle } from './Panel';
 import { Slider } from './Slider';
 
@@ -18,6 +19,8 @@ interface MasterPanelProps {
   onSolo: (solo: Solo | null) => void;
   onMutePage: (page: MasterPage) => void;
   padsMuted: boolean;
+  /** Names of what is on, per page and for everything. */
+  effects: Record<Scope, string[]>;
   onMute: (page: Solo['page'], index: number) => void;
   onLevel: (page: Solo['page'], index: number, level: number) => void;
   onGestureStart: () => void;
@@ -86,7 +89,7 @@ function MasterRow({ kind, marks, loop, level, muted, silent, soloed, onOpen, on
 }
 
 /** Everything in the loop on one page, grouped by where it was made. */
-export function MasterPanel({ pattern, heads, followDraft, solo, onSolo, onMutePage, padsMuted, onMute, onLevel, onGestureStart, onGestureEnd, onOpen, onHide }: MasterPanelProps) {
+export function MasterPanel({ pattern, heads, followDraft, solo, onSolo, onMutePage, padsMuted, effects, onMute, onLevel, onGestureStart, onGestureEnd, onOpen, onHide }: MasterPanelProps) {
   const loop = stepsIn(pattern);
   const lineRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -123,6 +126,7 @@ export function MasterPanel({ pattern, heads, followDraft, solo, onSolo, onMuteP
           {title}
         </button>
         {empty && <p>{empty}</p>}
+        {effects[page].length > 0 && <p className="masterFx">{effects[page].join(', ')}</p>}
         <button type="button" className="masterToggle is-wide" aria-pressed={muted} aria-label={`Mute ${title}`} onClick={() => onMutePage(page)}>
           {muted ? 'Muted' : 'Mute'}
         </button>

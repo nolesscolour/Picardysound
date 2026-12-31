@@ -25,6 +25,7 @@ export interface Timeline extends View {
 }
 
 interface TimelineOptions {
+  page: 'layers' | 'piano';
   loop: number;
   /** Holds the tracks. Wheels are read here, and `.held` notes inside it light up. */
   bodyRef: RefObject<HTMLElement | null>;
@@ -37,7 +38,7 @@ interface TimelineOptions {
 }
 
 /** Zoom, ruler and playhead for a page of notes. Nothing really scrolls: `view` says which steps to draw. */
-export function useTimeline({ loop, bodyRef, headRef, heads, followDraft, mounted }: TimelineOptions): Timeline {
+export function useTimeline({ page, loop, bodyRef, headRef, heads, followDraft, mounted }: TimelineOptions): Timeline {
   const [zoom, setZoom] = useState(1);
   const [scroll, setScroll] = useState(0);
   const visible = Math.max(CLOSEST, loop / zoom);
@@ -115,8 +116,8 @@ export function useTimeline({ loop, bodyRef, headRef, heads, followDraft, mounte
     let glide: Animation | null = null;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const paint = () => {
-      const { playhead, live, stepDur } = heads.get();
-      const head = followDraft ? playhead : live;
+      const { playhead, pages, stepDur } = heads.get();
+      const head = followDraft ? playhead : pages[page];
       const step = head < 0 ? -1 : head % loop;
       line.hidden = step < 0;
       body.querySelectorAll<HTMLElement>('.held').forEach((note) => {
@@ -139,7 +140,7 @@ export function useTimeline({ loop, bodyRef, headRef, heads, followDraft, mounte
       unsubscribe();
       glide?.cancel();
     };
-  }, [bodyRef, followDraft, headRef, heads, loop, mounted, view]);
+  }, [bodyRef, followDraft, headRef, heads, loop, mounted, page, view]);
 
   // Four bars on a phone puts a step at five pixels. Snap to something a finger can hit.
   const snap = [1, 2, 4].find((size) => (width / visible) * size >= 11) ?? 4;

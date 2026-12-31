@@ -17,6 +17,12 @@ export type HoldFx = (typeof HOLD_FX)[number]['id'];
 
 /** These move in time with the beat, so they need one. */
 export const BEAT_FX: readonly HoldFx[] = ['chop', 'wobble', 'pump'];
+/** These go somewhere and have to be let go of, so stopping the beat ends them. */
+export const MOVES: readonly HoldFx[] = ['build', 'brake'];
+
+/** Whether an effect can be pressed. With the beat stopped you can still switch on what will move with it. */
+export const canUseFx = (fx: HoldFx, isPlaying: boolean, latch: boolean): boolean =>
+  isPlaying || !(MOVES.includes(fx) || (!latch && BEAT_FX.includes(fx)));
 
 const OPEN_LOW = 20;
 const OPEN_HIGH = 20000;
@@ -33,7 +39,7 @@ function stepCurve(levels: number): Float32Array<ArrayBuffer> {
 }
 
 /**
- * Live effects on the room mix. Echo and Space ring out after you let go.
+ * One set of live effects. The room has one, and so does every page that uses any. Echo and Space ring out after you let go.
  * Path: filter, no-bass, grit, chop, pump, wobble, build, brake, out.
  */
 export class RoomFx {
@@ -53,15 +59,20 @@ export class RoomFx {
   private echoSend: GainNode;
   private echo: DelayNode;
   private spaceSend: GainNode;
+  /** Built when first used: Space, then Swirl. */
+  private hall: AudioNode | null = null;
+  private swirl: DelayNode | null = null;
   private swirlSend: GainNode;
   private riser: { noise: AudioBufferSourceNode; level: GainNode } | null = null;
   private held = new Set<HoldFx>();
   private amount = 0.6;
+  private filter = 0;
 
   constructor(
     private ctx: AudioContext,
-    impulse: AudioBuffer,
     private noise: AudioBuffer,
+    /** Makes the room Space plays in. Null for sound on its way to the reverb, which gets no echoes or tails of its own. */
+    private makeHall: (() => AudioNode) | null,
   ) {
     const filter = (type: BiquadFilterType, frequency: number) => {
       const node = ctx.createBiquadFilter();
@@ -104,21 +115,27 @@ export class RoomFx {
     tone.connect(this.output);
 
     this.spaceSend = gain(0);
-    const hall = ctx.createConvolver();
-    hall.buffer = impulse;
-    this.bassCut.connect(this.spaceSend).connect(hall).connect(this.output);
+    this.bassCut.connect(this.spaceSend);
 
     this.swirlSend = gain(0);
+    this.bassCut.connect(this.swirlSend);
+  }
+
+  private buildSwirl(): DelayNode {
+    const { ctx } = this;
     const swirl = ctx.createDelay(0.05);
     swirl.delayTime.value = 0.006;
     const lfo = ctx.createOscillator();
     lfo.frequency.value = 0.45;
-    const depth = gain(0.0045);
-    const swirlBack = gain(0.62);
+    const depth = ctx.createGain();
+    depth.gain.value = 0.0045;
+    const back = ctx.createGain();
+    back.gain.value = 0.62;
     lfo.connect(depth).connect(swirl.delayTime);
     lfo.start();
-    this.bassCut.connect(this.swirlSend).connect(swirl).connect(this.output);
-    swirl.connect(swirlBack).connect(swirl);
+    this.swirlSend.connect(swirl).connect(this.output);
+    swirl.connect(back).connect(swirl);
+    return swirl;
   }
 
   private glide(param: AudioParam, value: number, time = 0.015): void {
@@ -130,6 +147,7 @@ export class RoomFx {
   /** -1 closes down to the lows, 1 thins out to the highs, 0 is flat. */
   setFilter(amount: number): void {
     const x = clamp(amount, -1, 1);
+    this.filter = x;
     this.glide(this.lowpass.frequency, x < 0 ? OPEN_HIGH * (180 / OPEN_HIGH) ** -x : OPEN_HIGH, 0.03);
     this.glide(this.highpass.frequency, x > 0 ? OPEN_LOW * (5000 / OPEN_LOW) ** x : OPEN_LOW, 0.03);
   }
@@ -152,9 +170,12 @@ export class RoomFx {
     else this.held.delete(fx);
     switch (fx) {
       case 'echo':
+        if (!this.makeHall) break;
         this.glide(this.echoSend.gain, on ? 0.4 + a * 0.5 : 0);
         break;
       case 'space':
+        if (!this.makeHall) break;
+        if (on && !this.hall) this.spaceSend.connect((this.hall = this.makeHall()));
         this.glide(this.spaceSend.gain, on ? 0.6 + a * 1.5 : 0);
         break;
       case 'thin':
@@ -165,6 +186,8 @@ export class RoomFx {
         this.glide(this.dirty.gain, on ? 0.25 + a * 0.5 : 0);
         break;
       case 'swirl':
+        if (!this.makeHall) break;
+        if (on) this.swirl ??= this.buildSwirl();
         this.glide(this.swirlSend.gain, on ? 0.4 + a * 0.7 : 0);
         break;
       case 'chop':
@@ -184,6 +207,18 @@ export class RoomFx {
         this.setBrake(on);
         break;
     }
+  }
+
+  /** Nothing is held and the filter is flat. */
+  get isFlat(): boolean {
+    return this.held.size === 0 && this.filter === 0;
+  }
+
+  /** The beat stopped. Effects that move with it open up, or they would hold everything shut. */
+  rest(): void {
+    this.glide(this.chop.gain, 1, 0.005);
+    this.glide(this.pump.gain, 1, 0.02);
+    this.glide(this.wobble.frequency, OPEN_HIGH, 0.02);
   }
 
   /** Called for every scheduled step, slightly ahead of time. */
@@ -224,7 +259,7 @@ export class RoomFx {
       const level = this.ctx.createGain();
       level.gain.setValueAtTime(0.004, now);
       level.gain.exponentialRampToValueAtTime(0.06 + this.amount * 0.22, now + BUILD_TIME);
-      noise.connect(band).connect(level).connect(this.output);
+      if (this.makeHall) noise.connect(band).connect(level).connect(this.output);
       noise.start();
       this.riser = { noise, level };
     } else if (!on && this.riser) {

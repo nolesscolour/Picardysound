@@ -15,6 +15,9 @@ import {
 } from '../data/instruments';
 import { freeSlot, listRecordings } from '../lib/recordings';
 
+/** Short enough to sit in one row. */
+const FAMILY_WORDS: Record<InstrumentCategory, string> = { yours: 'Yours', drums: 'Drums', perc: 'Hand', bass: 'Bass', keys: 'Keys', lead: 'Lead', pads: 'Pads' };
+
 interface InstrumentPickerProps {
   /** What the sound is for, such as "row 3" or "pad 12". */
   target: string;
@@ -209,6 +212,19 @@ export function InstrumentPicker({
             </button>
           ))}
         </div>
+
+        <nav className="familyRow" aria-label="Jump to">
+          {CATEGORY_ORDER.filter((category) => INSTRUMENTS.some((instrument) => instrument.category === category && (genre === null || instrument.genres.includes(genre)))).map((category) => (
+            <button
+              type="button"
+              key={category}
+              style={{ '--swatch': INSTRUMENTS.find((instrument) => instrument.category === category)!.color } as CSSProperties}
+              onClick={() => menuRef.current?.querySelector(`#inst-group-${category}`)?.scrollIntoView({ block: 'start' })}
+            >
+              {FAMILY_WORDS[category]}
+            </button>
+          ))}
+        </nav>
 
         <div className="instMenuList" onKeyDown={handleListKey}>
           <div className="instGroup" role="group" aria-label={CATEGORY_LABELS.yours}>

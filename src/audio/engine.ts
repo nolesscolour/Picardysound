@@ -1,9 +1,11 @@
-import { ALL_INSTRUMENTS, cutoffFor, frequencyFor, getInstrument, isRecKind, type ClassicKind, type Instrument, type InstrumentKind, type PatchKind, type RecKind } from '../data/instruments';
+import { cutoffFor, frequencyFor, getInstrument, isRecKind, type ClassicKind, type Instrument, type InstrumentKind, type PatchKind, type RecKind } from '../data/instruments';
+import { Budget } from './budget';
 import { PATCHES, PATCH_HELD, type Patch } from './patches';
 import { SYSTEM_OUTPUT, listOutputs } from './outputs';
 import { getRecording, type Recording } from '../lib/recordings';
 import { renderShape, toneFrequency } from './sampleMaths';
 import { RoomFx, type HoldFx } from './roomFx';
+import { SCOPES, ZONES, type Scope, type Zone } from '../lib/zones';
 import { clamp } from './theory';
 
 export interface AudioStatus {
@@ -28,11 +30,37 @@ export type OutputLoss = 'headphones' | 'room';
 
 /** One complete mix with its own reverb and limiter, so the two never bleed. */
 interface Mix {
-  input: GainNode;
+  /** Sounds that belong to no page: clicks, and everything in the headphones. */
+  main: Strip;
+  limiter: AudioNode;
   gain: GainNode;
   delay: DelayNode;
+}
+
+/** Somewhere sounds go in: what is heard directly, and what feeds the reverb. */
+interface Strip {
+  dry: GainNode;
+  wet: AudioNode;
+  /** One per sound, made the first time it plays. */
   tracks: Map<InstrumentKind, Track>;
 }
+
+/** Where a page, or the whole room, can be sent through effects. It costs nothing until one is used. */
+interface FxStrip {
+  /** What goes through: the sound, and for a page what feeds the reverb. Each has effects of its own that move together. */
+  ins: GainNode[];
+  outs: AudioNode[];
+  straight: GainNode[];
+  through: GainNode[];
+  fx: RoomFx[];
+  /** Sound is going through the effects. */
+  engaged: boolean;
+  /** Takes the effects out again once they have rung out. */
+  timers: number[];
+}
+
+/** Echoes and tails get this long to finish before unused effects are switched off. */
+const FX_RINGS_FOR = 9000;
 
 /** Where a mix leaves the graph: the context's own output, or a media element pinned to a device. */
 interface Sink {
@@ -90,6 +118,9 @@ interface Ringing {
 /** Recorded hits a single sound may have ringing at once. */
 const MAX_RINGING = 6;
 
+/** Filters that take this long to move are followed every 3 ms, which nobody hears and which costs far less. */
+const SLOW_SWEEP = 0.2;
+const REVERB_RETURN = 0.85;
 export const MAX_SYNC_MS = 400;
 /** How long a slide between two notes takes. */
 const GLIDE_SECONDS = 0.11;
@@ -98,19 +129,51 @@ type AudioContextCtor = typeof AudioContext;
 
 const LOOKAHEAD_SAFETY = 0.006;
 
+/** The last part of the tail is 45 dB down, so it is faded out early: reverb is the heaviest thing here. */
 function makeImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
-  const length = Math.floor(ctx.sampleRate * seconds);
+  const full = Math.floor(ctx.sampleRate * seconds);
+  const length = Math.floor(full * 0.8);
+  const fade = ctx.sampleRate * 0.2;
   const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
   for (let channel = 0; channel < 2; channel++) {
     const data = impulse.getChannelData(channel);
     for (let i = 0; i < length; i++) {
-      const t = i / length;
+      const t = i / full;
       // Slight early gap, then a smooth exponential tail.
       const fadeIn = Math.min(1, i / (ctx.sampleRate * 0.018));
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * fadeIn;
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * fadeIn * Math.min(1, (length - i) / fade);
     }
   }
   return impulse;
+}
+
+const METAL_BASE = 500;
+
+/** Six square waves that don't agree, which is what cymbal metal sounds like. Drawn once instead of running six oscillators for every hat. */
+function makeMetal(ctx: AudioContext): AudioBuffer {
+  const { sampleRate } = ctx;
+  const length = sampleRate; // One second holds whole cycles of every partial, so it loops cleanly.
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+  [2, 3.01, 4.17, 5.43, 6.79, 8.21].forEach((ratio, index) => {
+    const frequency = Math.round(METAL_BASE * ratio * 2 ** ((index % 2 === 0 ? -4 : 4) / 1200));
+    // Room is left at the top for the highest tuning, so nothing folds back down.
+    for (let partial = 1; partial * frequency < sampleRate / 3.2; partial += 2) {
+      const turn = (2 * Math.PI * frequency * partial) / sampleRate;
+      const level = (0.048 * 4) / Math.PI / partial;
+      // Each sample of a sine follows from the last two, which is far quicker than asking for every one.
+      const twice = 2 * Math.cos(turn);
+      let before = -Math.sin(turn) * level;
+      let now = 0;
+      for (let i = 0; i < length; i++) {
+        data[i] += now;
+        const next = twice * now - before;
+        before = now;
+        now = next;
+      }
+    }
+  });
+  return buffer;
 }
 
 function makeWhiteNoise(ctx: AudioContext, seconds: number): AudioBuffer {
@@ -169,9 +232,10 @@ export class AudioEngine {
   private live: Mix | null = null;
   private cue: Mix | null = null;
   private impulse!: AudioBuffer;
-  private fx: RoomFx | null = null;
+  private pages = new Map<Zone, Strip>();
+  private fxStrips = new Map<Scope, FxStrip>();
   private fxTempo = 106;
-  private fxAmount = 0.6;
+  private fxAmounts = Object.fromEntries(SCOPES.map((scope) => [scope, 0.6])) as Record<Scope, number>;
   private routing: CueRouting | null = null;
   private sinks: Sink[] = [];
   private routeNodes: AudioNode[] = [];
@@ -181,6 +245,7 @@ export class AudioEngine {
   private stopWatching: (() => void) | null = null;
   private lossListeners = new Set<(loss: OutputLoss) => void>();
   private whiteNoise!: AudioBuffer;
+  private metal: AudioBuffer | null = null;
   private pinkNoise!: AudioBuffer;
   /** While set, the voice being built sustains, and its sources are collected here instead of being timed out. */
   private holding: AudioScheduledSourceNode[] | null = null;
@@ -198,12 +263,28 @@ export class AudioEngine {
   private muted = false;
   private unlocked = false;
   private listeners = new Set<() => void>();
+  private strainListeners = new Set<() => void>();
+  private budget = new Budget();
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /** Called when a loop turns out to be too heavy for this device and notes start being skipped. */
+  onStrain(listener: () => void): () => void {
+    this.strainListeners.add(listener);
+    return () => {
+      this.strainListeners.delete(listener);
+    };
+  }
+
+  /** Called all the time the beat runs. */
+  keepUp(): void {
+    if (this.ctx?.state !== 'running') this.budget.reset();
+    else if (this.budget.check(this.ctx.currentTime, performance.now())) this.strainListeners.forEach((listener) => listener());
   }
 
   private emit(): void {
@@ -248,7 +329,7 @@ export class AudioEngine {
     this.cue?.delay.delayTime.setTargetAtTime(Math.max(0, -seconds), now, 0.03);
   }
 
-  private createMix(ctx: AudioContext, fx: RoomFx | null = null): Mix {
+  private createMix(ctx: AudioContext): Mix {
     const input = ctx.createGain();
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -12;
@@ -264,26 +345,111 @@ export class AudioEngine {
     const reverbIn = ctx.createConvolver();
     reverbIn.buffer = this.impulse;
     const reverbReturn = ctx.createGain();
-    reverbReturn.gain.value = 0.85;
+    reverbReturn.gain.value = REVERB_RETURN;
 
-    const bus = fx?.input ?? limiter;
-    input.connect(bus);
-    reverbIn.connect(reverbReturn).connect(bus);
-    fx?.output.connect(limiter);
+    reverbIn.connect(reverbReturn).connect(input);
     limiter.connect(gain).connect(delay);
 
-    const tracks = new Map(
-      ALL_INSTRUMENTS.map((inst) => {
-        const trackInput = ctx.createGain();
-        trackInput.gain.value = inst.level;
-        const send = ctx.createGain();
-        send.gain.value = inst.reverbSend;
-        trackInput.connect(input);
-        trackInput.connect(send).connect(reverbIn);
-        return [inst.kind, { input: trackInput, send }] as const;
-      }),
-    );
-    return { input, gain, delay, tracks };
+    return { main: { dry: input, wet: reverbIn, tracks: new Map() }, limiter, gain, delay };
+  }
+
+  /** `outs` is where each input goes, with effects or without. */
+  private fxStrip(ins: GainNode[], outs: AudioNode[]): FxStrip {
+    const straight = ins.map((node, index) => {
+      const gain = this.ctx!.createGain();
+      node.connect(gain).connect(outs[index]);
+      return gain;
+    });
+    return { ins, outs, straight, through: [], fx: [], engaged: false, timers: [] };
+  }
+
+  /** The room Space plays in. Pages borrow the shared reverb; the room itself needs one that comes after it. */
+  private hallFor(strip: FxStrip): AudioNode {
+    const back = this.ctx!.createGain();
+    if (strip.outs.length > 1) {
+      back.gain.value = 1 / REVERB_RETURN;
+      back.connect(strip.outs[1]);
+      return back;
+    }
+    const hall = this.ctx!.createConvolver();
+    hall.buffer = this.impulse;
+    hall.connect(strip.fx[0].output);
+    return hall;
+  }
+
+  /** Send a page, or the room, through its effects. The way in and out is silent. */
+  private engage(scope: Scope): FxStrip | null {
+    const strip = this.fxStrips.get(scope);
+    const { ctx } = this;
+    if (!strip || !ctx) return null;
+    strip.timers.forEach((timer) => window.clearTimeout(timer));
+    strip.timers = [];
+    if (strip.fx.length === 0) {
+      strip.fx = strip.ins.map((_, index) => new RoomFx(ctx, this.whiteNoise, index === 0 ? () => this.hallFor(strip) : null));
+      strip.through = strip.fx.map((fx) => {
+        fx.setTempo(this.fxTempo);
+        fx.setAmount(this.fxAmounts[scope]);
+        const node = ctx.createGain();
+        node.gain.value = 0;
+        node.connect(fx.input);
+        return node;
+      });
+    }
+    if (!strip.engaged) {
+      strip.engaged = true;
+      strip.ins.forEach((node, index) => node.connect(strip.through[index]));
+      strip.fx.forEach((fx, index) => fx.output.connect(strip.outs[index]));
+      this.crossfade(strip.straight, strip.through);
+    }
+    return strip;
+  }
+
+  private crossfade(from: GainNode[], to: GainNode[]): void {
+    const now = this.ctx!.currentTime;
+    const ramp = (nodes: GainNode[], start: number, end: number) =>
+      nodes.forEach(({ gain }) => {
+        gain.cancelScheduledValues(now);
+        gain.setValueAtTime(start, now);
+        gain.linearRampToValueAtTime(end, now + 0.012);
+      });
+    ramp(from, 1, 0);
+    ramp(to, 0, 1);
+  }
+
+  /** With nothing left on, go back to the straight path once the tails are over. */
+  private settle(scope: Scope): void {
+    const strip = this.fxStrips.get(scope);
+    if (!strip?.engaged || !strip.fx.every((fx) => fx.isFlat) || strip.timers.length > 0) return;
+    const later = (task: () => void, ms: number) => strip.timers.push(window.setTimeout(task, ms));
+    later(() => {
+      this.crossfade(strip.through, strip.straight);
+      strip.engaged = false;
+      later(() => {
+        strip.ins.forEach((node, index) => node.disconnect(strip.through[index]));
+        strip.fx.forEach((fx) => fx.output.disconnect());
+        strip.timers = [];
+      }, 3200);
+    }, FX_RINGS_FOR);
+  }
+
+  /** The way in for one sound, on one page or straight to the mix. */
+  private trackFor(kind: InstrumentKind, bus: Bus, zone: Zone | null): Track | null {
+    const mix = bus === 'live' ? this.live : this.cue;
+    if (!mix || !this.ctx) return null;
+    // The headphones stay clean while you perform, so pages only matter in the room.
+    const strip = (bus === 'live' && zone && this.pages.get(zone)) || mix.main;
+    const made = strip.tracks.get(kind);
+    if (made) return made;
+    const inst = getInstrument(kind);
+    const input = this.ctx.createGain();
+    input.gain.value = inst.level;
+    const send = this.ctx.createGain();
+    send.gain.value = inst.reverbSend;
+    input.connect(strip.dry);
+    input.connect(send).connect(strip.wet);
+    const track = { input, send };
+    strip.tracks.set(kind, track);
+    return track;
   }
 
   private ensureGraph(): AudioContext {
@@ -299,11 +465,15 @@ export class AudioEngine {
     this.impulse = makeImpulse(ctx, 2.7, 2.8);
     this.whiteNoise = makeWhiteNoise(ctx, 2.2);
     this.pinkNoise = makePinkNoise(ctx, 2.2);
+    this.live = this.createMix(ctx);
     // Effects sit on the room only, so the headphones stay clean while you perform.
-    this.fx = new RoomFx(ctx, this.impulse, this.whiteNoise);
-    this.fx.setTempo(this.fxTempo);
-    this.fx.setAmount(this.fxAmount);
-    this.live = this.createMix(ctx, this.fx);
+    const { main, limiter } = this.live;
+    this.fxStrips.set('master', this.fxStrip([main.dry], [limiter]));
+    ZONES.forEach((zone) => {
+      const [dry, wet] = [ctx.createGain(), ctx.createGain()];
+      this.pages.set(zone, { dry, wet, tracks: new Map() });
+      this.fxStrips.set(zone, this.fxStrip([dry, wet], [main.dry, main.wet]));
+    });
 
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 256;
@@ -348,28 +518,43 @@ export class AudioEngine {
     return running;
   }
 
-  setHoldFx(name: HoldFx, on: boolean): void {
-    if (on) void this.unlock();
-    this.fx?.setHold(name, on);
+  /** The effects of one page, or of the whole room. `wake` builds a page's the first time they are needed. */
+  private fxOf(scope: Scope, wake: boolean): RoomFx[] {
+    if (wake) void this.unlock();
+    return (wake ? this.engage(scope) : this.fxStrips.get(scope))?.fx ?? [];
   }
 
-  setFilter(amount: number): void {
-    if (amount !== 0) void this.unlock();
-    this.fx?.setFilter(amount);
+  setHoldFx(scope: Scope, name: HoldFx, on: boolean): void {
+    this.fxOf(scope, on).forEach((fx) => fx.setHold(name, on));
+    if (!on) this.settle(scope);
   }
 
-  setFxAmount(amount: number): void {
-    this.fxAmount = amount;
-    this.fx?.setAmount(amount);
+  setFilter(scope: Scope, amount: number): void {
+    this.fxOf(scope, amount !== 0).forEach((fx) => fx.setFilter(amount));
+    if (amount === 0) this.settle(scope);
+  }
+
+  setFxAmount(scope: Scope, amount: number): void {
+    this.fxAmounts[scope] = amount;
+    this.fxOf(scope, false).forEach((fx) => fx.setAmount(amount));
+  }
+
+  private allFx(): RoomFx[] {
+    return [...this.fxStrips.values()].flatMap(({ fx }) => fx);
   }
 
   tickFx(step: number, time: number, stepDur: number): void {
-    this.fx?.tick(step, time, stepDur);
+    this.allFx().forEach((fx) => fx.tick(step, time, stepDur));
+  }
+
+  /** The beat stopped, so nothing is moving the effects that follow it. */
+  restFx(): void {
+    this.allFx().forEach((fx) => fx.rest());
   }
 
   setFxTempo(bpm: number): void {
     this.fxTempo = bpm;
-    this.fx?.setTempo(bpm);
+    this.allFx().forEach((fx) => fx.setTempo(bpm));
   }
 
   setVolume(value: number): void {
@@ -446,7 +631,10 @@ export class AudioEngine {
     }
 
     this.clearRoute();
-    this.cue ??= this.createMix(ctx);
+    if (!this.cue) {
+      this.cue = this.createMix(ctx);
+      this.cue.main.dry.connect(this.cue.limiter);
+    }
     const live = this.live!;
     if (routing.mode === 'devices') {
       live.delay.connect(opened[0].node);
@@ -551,9 +739,9 @@ export class AudioEngine {
   }
 
   /** Audition a voice immediately. Returns true if a note was actually scheduled. */
-  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9, bus: Bus = 'live', chord?: number[], gain = 1): boolean {
+  triggerPreview(kind: InstrumentKind, offset: number, stepDur: number, velocity = 0.9, bus: Bus = 'live', chord?: number[], gain = 1, zone: Zone | null = null): boolean {
     if (!this.ctx || this.ctx.state !== 'running' || !this.isAudible(bus)) return false;
-    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity, bus, chord, gain);
+    this.trigger(kind, offset, this.ctx.currentTime + 0.012, stepDur, velocity, bus, chord, gain, zone);
     return true;
   }
 
@@ -573,10 +761,12 @@ export class AudioEngine {
     bus: Bus = 'live',
     chord?: number[],
     gain = 1,
-    { from, byHand = false }: { from?: number; byHand?: boolean } = {},
+    { from, byHand = false, zone = null }: { from?: number; byHand?: boolean; zone?: Zone | null } = {},
   ): HeldVoice | null {
-    const track = (bus === 'live' ? this.live : this.cue)?.tracks.get(kind);
+    const track = this.trackFor(kind, bus, zone);
     if (!this.ctx || !track || (bus === 'cue' && !this.cueAudible)) return null;
+    // Fingers always sound. Written notes wait for room.
+    if (this.budget.isFull && !byHand) return null;
     const ctx = this.ctx;
     const start = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);
     const out = ctx.createGain();
@@ -655,10 +845,11 @@ export class AudioEngine {
     bus: Bus = 'live',
     chord?: number[],
     gain = 1,
+    zone: Zone | null = null,
   ): void {
-    if (!this.ctx || gain <= 0 || !this.isAudible(bus)) return;
+    if (!this.ctx || gain <= 0 || !this.isAudible(bus) || this.budget.isFull) return;
     const inst = getInstrument(kind);
-    const track = (bus === 'live' ? this.live : this.cue)?.tracks.get(inst.kind);
+    const track = this.trackFor(inst.kind, bus, zone);
     if (!track) return;
     const ctx = this.ctx;
     const t = Math.max(when, ctx.currentTime + LOOKAHEAD_SAFETY);
@@ -847,6 +1038,8 @@ export class AudioEngine {
     osc.type = type;
     osc.frequency.value = frequency;
     osc.detune.value = detune;
+    // Vibrato, slides and bends are slow. Following them every 3 ms instead of every sample costs a fifth as much.
+    osc.detune.automationRate = 'k-rate';
     this.bendable?.push(osc.detune);
     return osc;
   }
@@ -905,7 +1098,9 @@ export class AudioEngine {
     });
     const last = sources[sources.length - 1];
     if (last) {
+      this.budget.running += sources.length;
       last.onended = () => {
+        this.budget.running -= sources.length;
         try {
           out.disconnect();
         } catch {
@@ -937,10 +1132,22 @@ export class AudioEngine {
       source.start(at);
       sources.push(source);
     };
+    const hit = patch.rest === 0;
+    const gate = Math.max(patch.attack + 0.08, stepDur * inst.sustainSteps);
+    const length = hit ? patch.attack + patch.decay : gate;
+    /** Parts that die away early are switched off then, instead of running silently to the end. */
+    const runFor = (source: AudioScheduledSourceNode, decay: number | undefined) => {
+      if (this.holding || !decay || decay + 0.12 > length) {
+        run(source);
+        return;
+      }
+      source.start(t);
+      source.stop(t + decay + 0.08);
+    };
 
     const mix = ctx.createGain();
     for (const part of patch.tones ?? []) {
-      const copies = part.copies ?? 1;
+      const copies = this.budget.isTight ? 1 : (part.copies ?? 1);
       const level = part.decay ? this.percGain(ctx, t, part.gain, 0.002, part.decay) : ctx.createGain();
       if (!part.decay) level.gain.value = part.gain / Math.sqrt(copies);
       level.connect(mix);
@@ -960,16 +1167,14 @@ export class AudioEngine {
           amount.gain.setValueAtTime(pitch * depth, t);
           amount.gain.exponentialRampToValueAtTime(Math.max(0.01, pitch * depth * rest), t + decay);
           bender.connect(amount).connect(osc.frequency);
-          run(bender);
+          runFor(bender, part.decay);
         }
         osc.connect(level);
         oscillators.push(osc);
-        run(osc);
+        runFor(osc, part.decay);
       }
     }
 
-    const hit = patch.rest === 0;
-    const gate = Math.max(patch.attack + 0.08, stepDur * inst.sustainSteps);
     // A held hit rings on quietly, like the other percussion.
     const amp = hit
       ? { node: this.percGain(ctx, t, velocity, patch.attack, patch.decay), endTime: t + patch.attack + patch.decay }
@@ -979,6 +1184,7 @@ export class AudioEngine {
     if (patch.filter) {
       const { type = 'lowpass', from, to, time, q = 0.7, low = 40, high = 16000 } = patch.filter;
       const filter = ctx.createBiquadFilter();
+      if (time >= SLOW_SWEEP) filter.frequency.automationRate = 'k-rate';
       filter.type = type;
       filter.Q.value = q;
       filter.frequency.setValueAtTime(clamp(f * from, low, high), t);
@@ -993,6 +1199,7 @@ export class AudioEngine {
       const filter = ctx.createBiquadFilter();
       filter.type = part.type;
       filter.frequency.setValueAtTime(clamp(part.freq * shift, 60, nyquist), at);
+      if (part.to) filter.frequency.automationRate = 'k-rate';
       if (part.to) filter.frequency.exponentialRampToValueAtTime(clamp(part.to * shift, 60, nyquist), t + Math.max(gate, 0.2));
       filter.Q.value = part.q ?? 0.7;
       const level = part.decay ? this.percGain(ctx, at, part.gain, part.attack ?? 0.001, part.decay) : ctx.createGain();
@@ -1143,15 +1350,14 @@ export class AudioEngine {
     noise.start(t, Math.random() * 1.5);
     sources.push(noise);
 
-    const base = clamp(cutoff / 10.5, 280, 780);
-    [2, 3.01, 4.17, 5.43, 6.79, 8.21].forEach((ratio, index) => {
-      const osc = this.tone(ctx, 'square', base * ratio, index % 2 === 0 ? -4 : 4);
-      const gain = ctx.createGain();
-      gain.gain.value = 0.048;
-      osc.connect(gain).connect(highpass);
-      osc.start(t);
-      sources.push(osc);
-    });
+    const metal = ctx.createBufferSource();
+    metal.buffer = this.metal ??= makeMetal(ctx);
+    metal.loop = true;
+    metal.playbackRate.value = clamp(cutoff / 10.5, 280, 780) / METAL_BASE;
+    this.bendable?.push(metal.detune);
+    metal.connect(highpass);
+    metal.start(t);
+    sources.push(metal);
 
     this.finish(out, sources, t + decay + 0.035);
   }

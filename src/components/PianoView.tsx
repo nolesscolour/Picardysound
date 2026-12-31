@@ -213,7 +213,7 @@ export function PianoView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
-  const timeline = useTimeline({ loop, bodyRef: scrollRef, headRef, heads, followDraft, mounted: true });
+  const timeline = useTimeline({ page: 'piano', loop, bodyRef: scrollRef, headRef, heads, followDraft, mounted: true });
   const { view, from, visible, snap } = timeline;
   /** Null when notes may go anywhere. */
   const grid = snapOn ? snap : null;

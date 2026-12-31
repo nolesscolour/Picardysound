@@ -1,11 +1,12 @@
 import { ChevronDown, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { BEAT_FX, HOLD_FX } from '../audio/roomFx';
+import { HOLD_FX, canUseFx } from '../audio/roomFx';
 import { CHORD_MODES, KEY_NAMES, SCALES, type ChordMode, type ScaleId } from '../audio/harmony';
 import { PITCH_RANGE } from '../data/instruments';
 import { formatSigned } from '../audio/theory';
 import { LEVEL_MAX, LEVEL_REST } from '../lib/level';
 import type { PerformApi } from '../hooks/usePerform';
+import { ZONE_NAMES, type Zone } from '../lib/zones';
 import { ROLL_SIZES } from '../lib/roll';
 import { BAR_CHOICES, BPM_MAX, BPM_MIN, SWING_MAX, SWING_MIN, barsIn, type PatternSnapshot } from '../lib/state';
 import { HoldKey } from './HoldKey';
@@ -251,13 +252,52 @@ export function PanelHandle({ label = 'Hide controls', onHide }: { label?: strin
   );
 }
 
-export function FxPanel({ perform, isPlaying, showKeys }: { perform: PerformApi; isPlaying: boolean; showKeys: boolean }) {
+interface FxTargetProps {
+  page: Zone;
+  /** The panel changes the whole room, not just this page. */
+  everything: boolean;
+  /** Master is open, and that is always about everything. */
+  locked: boolean;
+  /** Something is on that you'd otherwise not see from here. */
+  pageActive: boolean;
+  roomActive: boolean;
+  onPick: (everything: boolean) => void;
+}
+
+/** What the effects land on. */
+export function FxTarget({ page, everything, locked, pageActive, roomActive, onPick }: FxTargetProps) {
+  return (
+    <div className="segment fxTarget" role="group" aria-label="Effects change">
+      {!locked && (
+        <button type="button" aria-label={`Effects on ${ZONE_NAMES[page]}`} aria-pressed={!everything} onClick={() => onPick(false)}>
+          {ZONE_NAMES[page]}
+          {pageActive && <i className="fxDot" />}
+        </button>
+      )}
+      <button type="button" aria-label="Effects on everything" aria-pressed={everything} onClick={() => onPick(true)}>
+        Everything
+        {roomActive && <i className="fxDot" />}
+      </button>
+    </div>
+  );
+}
+
+interface FxPanelProps {
+  perform: PerformApi;
+  isPlaying: boolean;
+  showKeys: boolean;
+  /** Pads are played by hand, so there is no loop to repeat a moment of. */
+  canLoop: boolean;
+}
+
+export function FxPanel({ perform, isPlaying, showKeys, canLoop }: FxPanelProps) {
   const { filter, latch } = perform;
   const filterText = filter === 0 ? 'Flat' : filter < 0 ? `Dark ${-filter}` : `Bright ${filter}`;
   return (
     <div className="panelPage panelFx">
       <section aria-label="Loop a moment">
-        <div className="holdGrid is-loops">
+        {!canLoop && <p className="fxNote">To repeat a pad, use the repeat keys beside the pads. Loop keys work on the other pages.</p>}
+        {canLoop && <div className="holdGrid is-loops">
           {ROLL_SIZES.map(({ size, label }, index) => (
             <HoldKey
               key={size}
@@ -270,7 +310,7 @@ export function FxPanel({ perform, isPlaying, showKeys }: { perform: PerformApi;
               <small>Loop</small> {label}
             </HoldKey>
           ))}
-        </div>
+        </div>}
         <Slider
           label="Filter"
           valueText={filterText}
@@ -288,7 +328,7 @@ export function FxPanel({ perform, isPlaying, showKeys }: { perform: PerformApi;
               key={id}
               on={perform.fx[id]}
               latch={latch}
-              disabled={!isPlaying && BEAT_FX.includes(id)}
+              disabled={!canUseFx(id, isPlaying, latch)}
               hint={showKeys ? FX_KEYS[index] : undefined}
               onChange={(on) => perform.holdFx(id, on)}
             >

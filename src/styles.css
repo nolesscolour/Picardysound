@@ -394,6 +394,7 @@ kbd {
 }
 
 .homeTray {
+  position: relative;
   display: grid;
   flex: 1;
   grid-template-columns: repeat(16, minmax(0, 1fr));
@@ -404,6 +405,32 @@ kbd {
   border-radius: var(--radius);
   background: var(--well);
   box-shadow: var(--recess);
+}
+
+/* The column being played, so the page moves even where the loop is quiet. */
+.homeTray b {
+  --gap: clamp(3px, 0.5vw, 7px);
+  --inset: clamp(8px, 1vw, 14px);
+  position: absolute;
+  top: var(--inset);
+  bottom: var(--inset);
+  left: var(--inset);
+  width: calc((100% - 2 * var(--inset) + var(--gap)) / 16);
+  animation: homeSweep var(--bar) steps(16) infinite;
+}
+
+.homeTray b::before {
+  content: '';
+  position: absolute;
+  inset: 0 var(--gap) 0 0;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+@keyframes homeSweep {
+  to {
+    transform: translateX(1600%);
+  }
 }
 
 .homeTray i {
@@ -578,6 +605,7 @@ kbd {
 }
 
 .pageTabs button {
+  position: relative;
   height: 42px;
   min-width: 96px;
   padding: 0 14px;
@@ -1516,7 +1544,8 @@ kbd {
 
 .dock {
   position: relative;
-  z-index: 5;
+  /* Above Master, whose effects open over it on a small screen. */
+  z-index: 17;
   flex: none;
 }
 
@@ -1744,6 +1773,42 @@ kbd {
   }
 }
 
+/* What the effects land on, beside the bar that hides the panel. */
+.panelTop {
+  display: flex;
+  align-items: center;
+  height: 48px;
+}
+
+.fxTarget {
+  flex: none;
+}
+
+.fxTarget button {
+  position: relative;
+  min-width: 104px;
+}
+
+.fxNote {
+  align-self: center;
+  height: calc(var(--control) * 2 + 7px);
+  padding-top: 4px;
+  color: var(--dim);
+  line-height: 1.45;
+}
+
+/* Something is changing this page's sound. */
+.fxDot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bone);
+  box-shadow: 0 0 8px var(--bone);
+}
+
 .tuneEmpty {
   color: var(--dim);
   line-height: var(--control);
@@ -1879,6 +1944,13 @@ kbd {
 
 .fxSwitches .key {
   width: 100%;
+}
+
+/* A setting, not a sound: it is lit without competing with the effects themselves. */
+.fxSwitches .key[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--key);
+  box-shadow: inset 0 0 0 1.5px var(--bone), 0 0 0 1px #0c0c0d;
 }
 
 /* ------------------------------ dialogs ---------------------------------- */
@@ -2654,7 +2726,7 @@ kbd {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px #0c0c0d;
 }
 
-/* --------------------------------- styles --------------------------------- */
+/* -------------------------------- new beat -------------------------------- */
 
 .styleKeys {
   display: grid;
@@ -2681,51 +2753,13 @@ kbd {
   font-size: 12px;
 }
 
-.styleDialog .cueBody > p {
+.emptyKey {
+  height: 82px;
+  box-shadow: inset 0 0 0 1.5px var(--bone), 0 0 0 1px #0c0c0d;
+}
+
+.newBeat .cueBody > p {
   color: var(--dim);
-}
-
-.homeStyles {
-  display: flex;
-  flex: none;
-  min-width: 0;
-  max-width: 100%;
-  align-items: center;
-  gap: 16px;
-}
-
-.homeStyles > span {
-  flex: none;
-  color: var(--dim);
-}
-
-.homeStyles > div {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.homeStyles > div::-webkit-scrollbar {
-  display: none;
-}
-
-.homeStyle {
-  flex: none;
-  height: 44px;
-  padding: 0 16px;
-  border-radius: var(--radius);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px #3a3b3f;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .homeStyle:hover {
-    box-shadow: inset 0 0 0 1px var(--bone);
-  }
 }
 
 /* --------------------------------- master --------------------------------- */
@@ -2892,6 +2926,29 @@ kbd {
 }
 
 /* Pick a style to narrow the list. Slides sideways when they don't fit. */
+/* Straight to a family. Its colour is the one its tiles have. */
+.familyRow {
+  display: grid;
+  flex: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 0 12px 8px;
+}
+
+.familyRow button {
+  height: 38px;
+  color: var(--dim);
+  box-shadow: inset 0 -2px 0 var(--swatch);
+  font-size: 13px;
+}
+
+@media (hover: hover) {
+  .familyRow button:hover {
+    color: var(--text);
+  }
+}
+
 .genreRow {
   display: flex;
   flex: none;
@@ -3986,6 +4043,14 @@ kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .homeTray .is-on::after {
+    opacity: 0.5;
+  }
+
+  .homeTray b {
+    display: none;
+  }
+
   *,
   *::before,
   *::after {
@@ -4042,11 +4107,6 @@ kbd {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .homeStyles {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
 }
 
 @media (max-width: 599px) {
@@ -4157,19 +4217,8 @@ kbd {
     display: none;
   }
 
-  .homeStyles > span {
-    display: none;
-  }
 
-  .homeStyles > div {
-    flex-wrap: wrap;
-  }
 
-  .homeStyle {
-    flex: 1 0 auto;
-    height: 40px;
-    padding: 0 12px;
-  }
 }
 
 @media (max-width: 380px) {
@@ -4191,13 +4240,7 @@ kbd {
 }
 
 @media (max-height: 560px) {
-  .homeStyles .homeStyle {
-    height: 38px;
-  }
 
-  .homeStyles > span {
-    display: none;
-  }
 }
 
 /* An upright tablet: icons in the dock, so the preview stays big enough to read and to press. */

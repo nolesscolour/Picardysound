@@ -1,6 +1,6 @@
 # Picardysound — working notes for Claude
 
-Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, up to 16 layers of held notes under it, 16 tunable pads, 66 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a dark console UI, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
+Picardysound (formerly Grooveby) is a browser-based "pocket groovebox": a 10-row tile sequencer with 1, 2 or 4 bars of 16 steps, up to 16 layers of held notes under it, 16 tunable pads, 109 procedural Web Audio voices, per-row instrument selection, per-row mute, contextual row/tile tuning, a dark console UI, shareable links, autosave, and offline PWA support. Vite + React 19 + TypeScript (strict) + plain CSS.
 
 ## Commands
 
@@ -28,14 +28,16 @@ No linter is configured. `npm run build` is the type-check gate.
 - `src/components/SoundBar.tsx`: selected sound, note and mute where rows have no room for them.
 - `src/components/LoopScreen.tsx`: loop overview in the dock, and the button that opens Master.
 - `src/components/MasterPanel.tsx`: everything in the loop, by page. Solo lives in `App.tsx`, is never saved, and works by handing the sequencer `withSolo(pattern)`.
-- `src/components/BeatBar.tsx`: Styles, which bar you're editing, and the page mute. `PageMute.tsx` is shared by every page.
+- `src/components/BeatBar.tsx`: New beat, which bar you're editing, and the page mute. `PageMute.tsx` is shared by every page.
 - `src/components/Keyboard.tsx`, `lib/keyboard.ts`: the full keyboard on Layers and Piano. `hooks/useLooper.ts`, `lib/looper.ts`, `components/TakeStrip.tsx`: recording into a loop.
 - `src/lib/mine.ts`: keeps your own loop aside when a shared link opens.
 - `src/components/InstrumentPicker.tsx`: sound menu for a row, layer or pad (bottom sheet at 620px and under).
 - `src/components/ToolsDrawer.tsx`, `InfoModal.tsx`, `CuePanel.tsx`, `CueStrip.tsx`: dialogs and cue.
 - `src/hooks/useTileGestures.ts`: tap, paint, erase and tune on tiles.
-- `src/data/instruments.ts`: 66 sounds. The first 18 (`ClassicKind`) have a hand-written voice each in `engine.ts`; the rest (`PatchKind`) are recipes in `src/audio/patches.ts`, all played by `voicePatch`. Order is the share format: append only. New drums are `pitched: false`, so the scale never retunes them. `genres` feeds the style chips in the sound menu.
+- `src/data/instruments.ts`: 109 sounds. The first 18 (`ClassicKind`) have a hand-written voice each in `engine.ts`; the rest (`PatchKind`) are recipes in `src/audio/patches.ts`, all played by `voicePatch`. Order is the share format: append only. New drums are `pitched: false`, so the scale never retunes them. `genres` feeds the style chips in the sound menu.
 - `src/data/shuffle.ts`: instrument-aware shuffle. `partOf` maps newer sounds to the older one that plays the same part (the sequencer uses it for accents too). Shuffle keeps sounds, tempo and layers.
+- `src/components/NewBeatDialog.tsx`: empty or a style. The home page and Beat both open it.
+- `src/lib/homeLights.ts`: the bar that runs across the home page. It must never be dark: with too little of the person's own loop it shows a house beat.
 - `src/data/styles.ts`: nine whole loops, one per genre, as text. The tests check every note is in its scale and nothing was dropped.
 - `src/audio/engine.ts` — Web Audio graph and all 18 procedural voices; `trigger(kind, offset, when, stepDur, velocity)` and `triggerPreview(kind, offset, stepDur, velocity)` take `InstrumentKind`, not row index. Previews are rate-limited/deduped. Reverb bus → compressor → master gain → analyser.
 - `src/audio/theory.ts` — `clamp`, `midiToFreq`, `midiToName`, `formatHz`, `formatSigned`.
@@ -72,12 +74,21 @@ No linter is configured. `npm run build` is the type-check gate.
 - Handlers passed to memoised rows must keep their identity: use `useEvent`.
 - Baseline at 6x CPU slowdown, 1440x900: about 200 ms of main thread per second and no dropped frames. The version before this used 428 ms.
 
+## Audio cost
+
+- Measure with an `OfflineAudioContext`: time to render over length. The dearest things are convolvers, and any parameter another node drives at audio rate. `tone()` sets detune to k-rate for that reason, and slow filter sweeps do the same.
+- `audio/budget.ts` compares the audio clock with the wall clock. Only when sound falls behind does it skip new notes and drop unison copies. Notes from fingers always sound.
+- Keep notes and heads out of React while playing. Fuzz tests are in `lib/stress.test.ts`.
+
 ## Layers, effects and loops
 
 - `audio/lanePlayer.ts` compares what each lane should hold with what is sounding, once per step. That is why stretching, retuning and muting work mid-note, and why a note as long as the loop never restarts.
 - `engine.startHeld` reuses the tile voices with `holding` set, so they sustain until `stop()`. `HELD_LEVEL` evens out their loudness; measure before changing it.
+- Effects have a scope (`lib/zones.ts`): `beat`, `layers`, `piano`, `pads` or `master`. `usePerform` keeps one rack per scope, and the panel and shortcuts act on `fxScope` in `App.tsx`. Pages latch by default, `master` holds. Pass the zone to `trigger`, `triggerPreview` and `startHeld`, or a sound skips its page's effects.
+- In `engine.ts` a zone is a dry and a wet input. It goes straight to the mix until an effect is used (`engage`), and goes back once everything is flat and the tails are over (`settle`). The wet half has its own effects so filters reach the reverb too. Don't give zones a convolver: four of them doubled the audio cost.
+- `heads.pages` says which step each page plays, because a page can loop a moment while the rest runs on.
 - `lib/roll.ts`: looping a zone only remaps which step the room plays. The clock never stops, which is what makes release land on the right beat.
-- `audio/roomFx.ts` sits on the `live` mix before the limiter. The cue mix has none, so headphones stay clean. Chop, Wobble and Pump are scheduled per step in `tick` and need the beat running.
+- `audio/roomFx.ts` is one set of effects, on the `live` mix before the limiter or on a page. The cue mix has none, so headphones stay clean. Chop, Wobble and Pump are scheduled per step in `tick` and need the beat running.
 - Recording uses `nearestStep()`, corrected for output latency. Playback effects that react to `isPlaying` must check `recordingRef`, because it is set before the `recording` state.
 
 ## Volumes

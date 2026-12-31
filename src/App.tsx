@@ -14,12 +14,12 @@ import { Keyboard, type PlayStyle } from './components/Keyboard';
 import { MasterPanel } from './components/MasterPanel';
 import { PadsView } from './components/PadsView';
 import { PianoView } from './components/PianoView';
-import { FX_KEYS, FxPanel, PanelHandle, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
-import { StyleDialog } from './components/StyleDialog';
+import { FX_KEYS, FxPanel, FxTarget, PanelHandle, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
+import { NewBeatDialog } from './components/NewBeatDialog';
 import { SoundRecorder } from './components/SoundRecorder';
 import { ToolsDrawer } from './components/ToolsDrawer';
 import { getAudioEngine, type AudioStatus, type Bus, type HeldVoice, type OutputLoss } from './audio/engine';
-import { BEAT_FX, HOLD_FX } from './audio/roomFx';
+import { HOLD_FX, canUseFx } from './audio/roomFx';
 import { stepInScale } from './audio/harmony';
 import { clamp } from './audio/theory';
 import { PITCH_RANGE, STEPS, getInstrument, noteFor, type GenreId, type InstrumentKind, type RecKind } from './data/instruments';
@@ -33,13 +33,15 @@ import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePads } from './hooks/usePads';
 import { patternKey, usePatternHistory } from './hooks/usePatternHistory';
 import { usePerform } from './hooks/usePerform';
+import type { Rolls } from './lib/roll';
+import type { Scope, Zone } from './lib/zones';
 import { useSequencer } from './hooks/useSequencer';
 import { useTileGestures } from './hooks/useTileGestures';
 import { allKeys, homeIndex, wideKeys } from './lib/keyboard';
 import { NOTE_KEYS, offsetForMidi } from './lib/keys';
 import { LANES, NOTE_RANGE, homePitch, levelNote, newLane, shuffleLanes, suggestKind, tuneNote, type HeldNote, type Lane } from './lib/lanes';
 import { LEVEL_REST, gainOf, levelOf, withLevel } from './lib/level';
-import { layersHaveSound, nextOffset, resolveKind, resolveNote, withSolo, type PlaybackLayers, type PlayedNote, type Solo } from './lib/layers';
+import { hasSound, layersHaveSound, nextOffset, resolveKind, resolveNote, withSolo, type PlaybackLayers, type PlayedNote, type Solo } from './lib/layers';
 import { repeatEvery, spanLabel, type LoopTarget } from './lib/looper';
 import { forgetAside, putAside, readAside } from './lib/mine';
 import {
@@ -252,6 +254,8 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pitchScope, setPitchScope] = useState<'row' | 'tile'>('row');
   const [page, setPage] = useState<Page>('beat');
+  const pageRef = useRef(page);
+  pageRef.current = page;
   /** Dragging up and down changes volume instead of pitch, on every page. */
   const [levelMode, setLevelMode] = useState(false);
   const [snapOn, setSnapOn] = useState(readSnap);
@@ -266,7 +270,7 @@ export default function App() {
   const [laneSelection, setLaneSelection] = useState<LaneSelection>({ lane: 0, start: null });
   const [pianoSelection, setPianoSelection] = useState<PianoNoteId | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [stylesOpen, setStylesOpen] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
   const [masterOpen, setMasterOpen] = useState(false);
   const [mine, setMine] = useState(readAside);
   /** What Master lets through on its own. Never saved into the loop. */
@@ -355,6 +359,8 @@ export default function App() {
   previewBusRef.current = cueOn ? 'cue' : 'live';
 
   useEffect(() => engine.subscribe(() => setAudio(engine.getStatus())), [engine]);
+  const warnHeavy = useEvent(() => notify('This loop is heavier than your device can play, so some notes are skipped. Mute a layer to bring them back.'));
+  useEffect(() => engine.onStrain(warnHeavy), [engine, warnHeavy]);
   useEffect(() => {
     engine.setVolume(volume);
   }, [engine, volume]);
@@ -415,8 +421,8 @@ export default function App() {
   const lastHoverFireRef = useRef(0);
 
   const playNow = useCallback(
-    (kind: InstrumentKind, { offset, chord, gain }: PlayedNote, velocity: number) => {
-      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity, previewBusRef.current, chord, gain);
+    (kind: InstrumentKind, { offset, chord, gain }: PlayedNote, velocity: number, zone: Zone = pageRef.current) => {
+      const ok = engine.triggerPreview(kind, offset, 60 / patternRef.current.bpm / 4, velocity, previewBusRef.current, chord, gain, zone);
       if (ok) {
         lastPreviewRef.current = { key: `${kind}:${offset.toFixed(3)}`, at: performance.now() };
       }
@@ -509,7 +515,7 @@ export default function App() {
   );
   const recordingRef = useRef(false);
   const [recording, setRecording] = useState(false);
-  const rollSourceRef = useRef<() => ReturnType<typeof usePerform>['rollRef']['current']>(() => null);
+  const rollsRef = useRef<Rolls>({});
   const padStepRef = useRef<(step: number, time: number, stepDur: number) => void>(() => {});
   /** True while the keys are recording a loop. */
   const loopingRef = useRef(false);
@@ -517,7 +523,7 @@ export default function App() {
   const sequencer = useSequencer({
     getLayers,
     onBar: cue.onBar,
-    getRoll: () => rollSourceRef.current(),
+    getRolls: () => rollsRef.current,
     canRunEmpty: () => recordingRef.current || loopingRef.current,
     onSchedule: (step, time, stepDur) => {
       if (step >= 0) {
@@ -534,8 +540,12 @@ export default function App() {
   });
   const { isPlaying, heads, nearestStep, position, realign, toggle: togglePlayback, pause: pauseSequencer, stop: stopSequencer } = sequencer;
 
-  const perform = usePerform(isPlaying, (cue.live ?? pattern).bpm);
-  rollSourceRef.current = () => perform.rollRef.current;
+  /** Effects follow the page you're on. Master, or Everything in the panel, puts them on the whole room. */
+  const [fxAll, setFxAll] = useState(false);
+  const fxScope: Scope = masterOpen || fxAll ? 'master' : page;
+  const effects = usePerform(isPlaying, (cue.live ?? pattern).bpm, fxScope);
+  const perform = effects.current;
+  rollsRef.current = effects.rollsRef.current;
 
   /** What the keys play and record into. */
   const keysTarget: LoopTarget = page === 'piano' ? 'piano' : laneSelection.lane;
@@ -637,7 +647,7 @@ export default function App() {
     if (padsMuted) return;
     const note = { ...resolveKind(patternRef.current, pad.kind, pad.offset), gain: gainOf(levelOf(pad)) };
     if (when !== undefined && stepDur !== undefined) {
-      engine.trigger(pad.kind, note.offset, when, stepDur, 0.92, previewBusRef.current, note.chord, note.gain);
+      engine.trigger(pad.kind, note.offset, when, stepDur, 0.92, previewBusRef.current, note.chord, note.gain, 'pads');
     } else if (engine.isUnlocked()) {
       playNow(pad.kind, note, 1);
     } else {
@@ -748,7 +758,7 @@ export default function App() {
     voicesRef.current.delete(id);
     if (!engine.isUnlocked()) return;
     const note = resolveKind(patternRef.current, kind, offset);
-    const voice = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord, gain, byHand && { ...byHand, byHand: true });
+    const voice = engine.startHeld(kind, note.offset, 0, 0.85, previewBusRef.current, note.chord, gain, { ...byHand, byHand: byHand !== undefined, zone: pageRef.current });
     if (voice) voicesRef.current.set(id, { ...voice, sounds });
   });
   const dropVoice = useEvent((id: string | number) => {
@@ -924,7 +934,7 @@ export default function App() {
     if (longer) notify(`The loop is now ${spanLabel(span)} long. Everything else repeats to fill it.`);
   });
 
-  const dialogOpen = home || stylesOpen || infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
+  const dialogOpen = home || newOpen || infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
   /** A plugged-in keyboard plays whatever the page is about: pads, the selected layer or the selected row. */
   const midi = useMidi((note, isDown) => {
     const id = `midi-${note}`;
@@ -1295,7 +1305,7 @@ export default function App() {
       endLooping();
       releaseKeys();
       pads.releaseAll();
-      perform.release();
+      effects.clearAll();
       stopSequencer();
       setToolsOpen(false);
       setIsShared(false);
@@ -1307,15 +1317,6 @@ export default function App() {
     } catch {
       // Private mode: the home page just shows more often.
     }
-  };
-
-  const startNewBeat = () => {
-    endGesture();
-    const fresh = createDefaultPattern();
-    applyPattern({ ...fresh, tiles: fresh.tiles.map((row) => row.map(() => false)) });
-    setPage('beat');
-    setSelection({ row: 0, step: 0 });
-    notify('Clean board. Tap a tile or press Shuffle. Undo brings your last loop back.');
   };
 
   const handleClear = () => {
@@ -1376,18 +1377,29 @@ export default function App() {
     endLooping();
     stopRecording();
     endGesture();
+    effects.clearAll();
     applyPattern(next);
     setSolo(null);
+    setNewOpen(false);
     setSelection(firstActiveCell(next));
     setPitchScope('row');
     setLaneSelection({ lane: 0, start: null });
     setPianoSelection(null);
   };
 
+  const startNewBeat = () => {
+    const fresh = createDefaultPattern();
+    stopSequencer();
+    swapLoop({ ...fresh, tiles: fresh.tiles.map((row) => row.map(() => false)) });
+    setPage('beat');
+    setMasterOpen(false);
+    setSelection({ row: 0, step: 0 });
+    notify('Clean board. Tap a tile or press Shuffle. Undo brings your last loop back.');
+  };
+
   const startStyle = (id: GenreId) => {
     const next = styleLoop(id);
     swapLoop(next);
-    setStylesOpen(false);
     notify(`${styleName(id)} at ${next.bpm} BPM. Change anything. Undo brings your loop back.`);
     // The new loop is drawn before it plays.
     if (!isPlaying) requestAnimationFrame(() => void togglePlayback());
@@ -1574,7 +1586,7 @@ export default function App() {
         } else {
           const fx = HOLD_FX[indexOfKey(FX_KEYS, key)];
           const roll = ROLL_SIZES[indexOfKey(ROLL_KEYS, key)];
-          if (fx && !event.repeat && (isPlaying || !BEAT_FX.includes(fx.id))) {
+          if (fx && !event.repeat && canUseFx(fx.id, isPlaying, perform.latch)) {
             perform.holdFx(fx.id, perform.latch ? !perform.fx[fx.id] : true);
           }
           if (roll && !event.repeat && isPlaying) {
@@ -1629,6 +1641,13 @@ export default function App() {
     };
   }, []);
 
+  const toggleMaster = useEvent(() => {
+    // On a small screen the panel would cover what Master just opened.
+    if (!masterOpen && isSmall) setPanel(null);
+    setFxAll(false);
+    setMasterOpen(!masterOpen);
+  });
+
   const goTo = (next: Page) => {
     setMasterOpen(false);
     if (next === page) return;
@@ -1638,8 +1657,7 @@ export default function App() {
     releaseKeys();
     voicesRef.current.forEach((voice) => voice.stop());
     voicesRef.current.clear();
-    // A key held while changing page would never see its release.
-    if (!perform.latch) perform.release();
+    setFxAll(false);
     if ((next === 'layers' && keysOpen.layers && patternRef.current.lanes.length > 0) || (next === 'piano' && keysOpen.piano)) makeRoomForKeys();
     setPage(next);
   };
@@ -1763,10 +1781,6 @@ export default function App() {
           shared={isShared}
           started={patternKey(pattern) !== UNTOUCHED}
           onEnter={() => goInside(true)}
-          onStyle={(id) => {
-            goInside(true);
-            startStyle(id);
-          }}
           onMine={mine ? () => {
             goInside(true);
             backToMine();
@@ -1775,10 +1789,7 @@ export default function App() {
             goInside(true);
             void togglePlayback();
           }}
-          onNew={() => {
-            goInside(true);
-            startNewBeat();
-          }}
+          onNew={() => setNewOpen(true)}
           onGuide={() => {
             goInside(true);
             setInfoOpen(true);
@@ -1794,8 +1805,9 @@ export default function App() {
           </h1>
           <nav className="pageTabs" aria-label="Pages">
             {PAGES.map(({ id, label }) => (
-              <button type="button" key={id} className={pageMuted[id] ? 'is-muted' : undefined} aria-current={page === id ? 'page' : undefined} aria-label={pageMuted[id] ? `${label}, muted` : undefined} onClick={() => goTo(id)}>
+              <button type="button" key={id} className={pageMuted[id] ? 'is-muted' : undefined} aria-current={page === id ? 'page' : undefined} aria-label={pageMuted[id] || effects.active[id].length > 0 ? [label, pageMuted[id] && 'muted', effects.active[id].length > 0 && 'effects on'].filter(Boolean).join(', ') : undefined} onClick={() => goTo(id)}>
                 {label}
+                {effects.active[id].length > 0 && <i className="fxDot" title={effects.active[id].join(', ')} />}
               </button>
             ))}
           </nav>
@@ -1839,7 +1851,7 @@ export default function App() {
               bars={barsIn(pattern)}
               currentBar={currentBar}
               onSelectBar={handleSelectBar}
-              onStyles={() => setStylesOpen(true)}
+              onNew={() => setNewOpen(true)}
               muted={pattern.beatMuted}
               onToggleMute={() => togglePageMute('beat')}
             />
@@ -1956,6 +1968,7 @@ export default function App() {
               onSolo={setSolo}
               onMutePage={togglePageMute}
               padsMuted={padsMuted}
+              effects={effects.active}
               onMute={(which, index) => {
                 if (which === 'beat') handleToggleRowMute(index);
                 else if (which === 'layers') toggleLaneMute(index);
@@ -1978,7 +1991,19 @@ export default function App() {
         <footer className="dock">
           {panel && (
             <section className="panel" aria-label={panel === 'sound' ? 'Sound controls' : 'Effects'}>
-              <PanelHandle onHide={() => showPanel(null)} />
+              <div className="panelTop">
+                {panel === 'fx' && (
+                  <FxTarget
+                    page={page}
+                    everything={fxScope === 'master'}
+                    locked={masterOpen}
+                    pageActive={effects.active[page].length > 0}
+                    roomActive={effects.active.master.length > 0}
+                    onPick={setFxAll}
+                  />
+                )}
+                <PanelHandle onHide={() => showPanel(null)} />
+              </div>
               {panel === 'sound' ? (
                 <SoundPanel
                   pattern={pattern}
@@ -1996,7 +2021,7 @@ export default function App() {
                   onGestureEnd={releaseGesture}
                 />
               ) : (
-                <FxPanel perform={perform} isPlaying={isPlaying} showKeys={hasKeyboard && page !== 'pads'} />
+                <FxPanel perform={perform} isPlaying={isPlaying} showKeys={hasKeyboard && page !== 'pads'} canLoop={fxScope !== 'pads'} />
               )}
             </section>
           )}
@@ -2065,7 +2090,7 @@ export default function App() {
               muted={muted}
               soloing={solo !== null}
               open={masterOpen}
-              onToggle={() => setMasterOpen(!masterOpen)}
+              onToggle={toggleMaster}
             />
             <div className="panelTabs" role="group" aria-label="Controls">
               <button type="button" className="key hasText" aria-expanded={panel === 'sound'} onClick={() => showPanel(panel === 'sound' ? null : 'sound')}>
@@ -2136,7 +2161,20 @@ export default function App() {
         />
       )}
 
-      {stylesOpen && <StyleDialog onPick={startStyle} onClose={() => setStylesOpen(false)} />}
+      {newOpen && (
+        <NewBeatDialog
+          replaces={hasSound(pattern) && patternKey(pattern) !== UNTOUCHED}
+          onEmpty={() => {
+            goInside(true);
+            startNewBeat();
+          }}
+          onStyle={(id) => {
+            goInside(true);
+            startStyle(id);
+          }}
+          onClose={() => setNewOpen(false)}
+        />
+      )}
 
       {cueOpen && <CuePanel cue={cue} onTest={handleCueTest} onClose={closeCue} />}
 

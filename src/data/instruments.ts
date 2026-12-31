@@ -74,7 +74,50 @@ export type PatchKind =
   | 'strings'
   | 'dreampad'
   | 'warmpad'
-  | 'shimmer';
+  | 'shimmer'
+  | 'kickClub'
+  | 'kickDusty'
+  | 'snareRound'
+  | 'snareBrush'
+  | 'clapTight'
+  | 'hatSizzle'
+  | 'hatPedal'
+  | 'splash'
+  | 'tomHigh'
+  | 'shekere'
+  | 'guiro'
+  | 'agogo'
+  | 'triangleBell'
+  | 'timbale'
+  | 'woodblock'
+  | 'talkdrum'
+  | 'udu'
+  | 'roundbass'
+  | 'wobblebass'
+  | 'rubberbass'
+  | 'pickbass'
+  | 'squarebass'
+  | 'clav'
+  | 'toypiano'
+  | 'harpsi'
+  | 'vibes'
+  | 'glock'
+  | 'koto'
+  | 'sitar'
+  | 'uke'
+  | 'tubular'
+  | 'trumpet'
+  | 'sax'
+  | 'soarlead'
+  | 'chip'
+  | 'hum'
+  | 'voxchop'
+  | 'glasspad'
+  | 'tapepad'
+  | 'fifthspad'
+  | 'ocean'
+  | 'fall'
+  | 'impact';
 
 export type BuiltInKind = ClassicKind | PatchKind;
 export type InstrumentKind = BuiltInKind | RecKind;
@@ -465,6 +508,49 @@ export const INSTRUMENTS: Instrument[] = [
   { id: 'dreampad', kind: 'dreampad', name: 'Dream Pad', short: 'DRP', role: 'Drifting pad', category: 'pads', pitched: true, baseMidi: 55, level: 0.144, reverbSend: 0.7, sustainSteps: 10, color: FAMILY_COLORS.texture, genres: ['dream', 'deep'] },
   { id: 'warmpad', kind: 'warmpad', name: 'Warm Pad', short: 'WRM', role: 'Low, warm pad', category: 'pads', pitched: true, baseMidi: 52, level: 0.173, reverbSend: 0.5, sustainSteps: 10, color: FAMILY_COLORS.texture, genres: ['deep', 'afro', 'rnb', 'techno'] },
   { id: 'shimmer', kind: 'shimmer', name: 'Shimmer Pad', short: 'SHM', role: 'Glassy pad', category: 'pads', pitched: true, baseMidi: 60, level: 0.142, reverbSend: 0.75, sustainSteps: 10, color: FAMILY_COLORS.texture, genres: ['dream', 'pop'] },
+  { id: 'kickClub', kind: 'kickClub', name: 'Club Kick', short: 'CLK', role: 'Warm, round kick', category: 'drums', pitched: false, baseCutoff: 51, level: 0.637, reverbSend: 0.04, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['house', 'deep', 'tropical'] },
+  { id: 'kickDusty', kind: 'kickDusty', name: 'Dusty Kick', short: 'DKK', role: 'Soft, worn kick', category: 'drums', pitched: false, baseCutoff: 60, level: 0.664, reverbSend: 0.05, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['hiphop', 'rnb', 'dream'] },
+  { id: 'snareRound', kind: 'snareRound', name: 'Round Snare', short: 'RSN', role: 'Deep snare', category: 'drums', pitched: false, baseCutoff: 150, level: 0.18, reverbSend: 0.18, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['house', 'dream', 'rnb'] },
+  { id: 'snareBrush', kind: 'snareBrush', name: 'Brushed Snare', short: 'BSN', role: 'Soft sweep', category: 'drums', pitched: false, baseCutoff: 190, level: 0.769, reverbSend: 0.16, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['rnb', 'dream', 'hiphop'] },
+  { id: 'clapTight', kind: 'clapTight', name: 'Tight Clap', short: 'TCL', role: 'Dry clap', category: 'drums', pitched: false, baseCutoff: 1500, level: 1.6, reverbSend: 0.08, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['hiphop', 'techno', 'pop'] },
+  { id: 'hatSizzle', kind: 'hatSizzle', name: 'Sizzle Hat', short: 'SZH', role: 'Loose, open hat', category: 'drums', pitched: false, baseCutoff: 520, level: 0.172, reverbSend: 0.1, sustainSteps: 2, color: FAMILY_COLORS.drums, genres: ['techno', 'house', 'pop'] },
+  { id: 'hatPedal', kind: 'hatPedal', name: 'Pedal Hat', short: 'PDH', role: 'Short, dark hat', category: 'drums', pitched: false, baseCutoff: 6200, level: 0.488, reverbSend: 0.06, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['deep', 'rnb', 'hiphop'] },
+  { id: 'splash', kind: 'splash', name: 'Splash', short: 'SPL', role: 'Quick cymbal', category: 'drums', pitched: false, baseCutoff: 470, level: 0.201, reverbSend: 0.22, sustainSteps: 2, color: FAMILY_COLORS.drums, genres: ['pop', 'tropical', 'deep'] },
+  { id: 'tomHigh', kind: 'tomHigh', name: 'High Tom', short: 'HTM', role: 'Tom', category: 'drums', pitched: false, baseCutoff: 172, level: 0.247, reverbSend: 0.14, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['pop', 'afro', 'techno'] },
+  { id: 'shekere', kind: 'shekere', name: 'Shekere', short: 'SKR', role: 'Beaded gourd', category: 'perc', pitched: false, baseCutoff: 5200, level: 0.828, reverbSend: 0.16, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['afro', 'tropical'] },
+  { id: 'guiro', kind: 'guiro', name: 'Guiro', short: 'GUI', role: 'Scraped ridges', category: 'perc', pitched: false, baseCutoff: 2900, level: 1.6, reverbSend: 0.14, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['tropical', 'afro'] },
+  { id: 'agogo', kind: 'agogo', name: 'Agogo Bell', short: 'AGO', role: 'Bright bell', category: 'perc', pitched: false, baseCutoff: 880, level: 0.34, reverbSend: 0.16, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['afro', 'tropical', 'house'] },
+  { id: 'triangleBell', kind: 'triangleBell', name: 'Triangle', short: 'TRI', role: 'Ringing metal', category: 'perc', pitched: false, baseCutoff: 3150, level: 0.034, reverbSend: 0.3, sustainSteps: 2, color: FAMILY_COLORS.drums, genres: ['tropical', 'dream', 'afro'] },
+  { id: 'timbale', kind: 'timbale', name: 'Timbale', short: 'TIM', role: 'Bright metal drum', category: 'perc', pitched: false, baseCutoff: 296, level: 0.24, reverbSend: 0.18, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['tropical', 'afro', 'house'] },
+  { id: 'woodblock', kind: 'woodblock', name: 'Wood Block', short: 'WDB', role: 'Hollow knock', category: 'perc', pitched: false, baseCutoff: 790, level: 0.172, reverbSend: 0.14, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['house', 'afro', 'deep'] },
+  { id: 'talkdrum', kind: 'talkdrum', name: 'Talking Drum', short: 'TLK', role: 'Bending drum', category: 'perc', pitched: false, baseCutoff: 176, level: 0.168, reverbSend: 0.14, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['afro'] },
+  { id: 'udu', kind: 'udu', name: 'Udu', short: 'UDU', role: 'Clay pot', category: 'perc', pitched: false, baseCutoff: 132, level: 0.185, reverbSend: 0.24, sustainSteps: 1, color: FAMILY_COLORS.drums, genres: ['afro', 'deep', 'dream'] },
+  { id: 'roundbass', kind: 'roundbass', name: 'Round Bass', short: 'RDB', role: 'Smooth synth bass', category: 'bass', pitched: true, baseMidi: 33, level: 0.393, reverbSend: 0.04, sustainSteps: 3, color: FAMILY_COLORS.bass, genres: ['house', 'deep', 'pop', 'rnb'] },
+  { id: 'wobblebass', kind: 'wobblebass', name: 'Wobble Bass', short: 'WOB', role: 'Pulsing bass', category: 'bass', pitched: true, baseMidi: 33, level: 0.28, reverbSend: 0.05, sustainSteps: 4, color: FAMILY_COLORS.bass, genres: ['techno', 'hiphop'] },
+  { id: 'rubberbass', kind: 'rubberbass', name: 'Rubber Bass', short: 'RBR', role: 'Bouncy bass', category: 'bass', pitched: true, baseMidi: 36, level: 0.247, reverbSend: 0.05, sustainSteps: 2, color: FAMILY_COLORS.bass, genres: ['house', 'afro', 'tropical', 'pop'] },
+  { id: 'pickbass', kind: 'pickbass', name: 'Picked Bass', short: 'PKB', role: 'Bass guitar', category: 'bass', pitched: true, baseMidi: 33, level: 0.598, reverbSend: 0.06, sustainSteps: 3, color: FAMILY_COLORS.bass, genres: ['pop', 'dream', 'rnb'] },
+  { id: 'squarebass', kind: 'squarebass', name: 'Square Bass', short: 'SQB', role: 'Hollow, retro bass', category: 'bass', pitched: true, baseMidi: 36, level: 0.351, reverbSend: 0.04, sustainSteps: 2, color: FAMILY_COLORS.bass, genres: ['techno', 'pop', 'hiphop'] },
+  { id: 'clav', kind: 'clav', name: 'Clavinet', short: 'CVN', role: 'Funky keys', category: 'keys', pitched: true, baseMidi: 57, level: 0.909, reverbSend: 0.16, sustainSteps: 2, color: FAMILY_COLORS.keys, genres: ['rnb', 'house', 'pop', 'hiphop'] },
+  { id: 'toypiano', kind: 'toypiano', name: 'Toy Piano', short: 'TOY', role: 'Small and tinny', category: 'keys', pitched: true, baseMidi: 72, level: 0.464, reverbSend: 0.3, sustainSteps: 3, color: FAMILY_COLORS.keys, genres: ['dream', 'hiphop', 'pop'] },
+  { id: 'harpsi', kind: 'harpsi', name: 'Harpsichord', short: 'HPS', role: 'Plucked keys', category: 'keys', pitched: true, baseMidi: 60, level: 1.086, reverbSend: 0.28, sustainSteps: 3, color: FAMILY_COLORS.keys, genres: ['hiphop', 'pop', 'dream'] },
+  { id: 'vibes', kind: 'vibes', name: 'Vibraphone', short: 'VIB', role: 'Glowing mallets', category: 'keys', pitched: true, baseMidi: 65, level: 0.178, reverbSend: 0.42, sustainSteps: 4, color: FAMILY_COLORS.keys, genres: ['deep', 'rnb', 'dream'] },
+  { id: 'glock', kind: 'glock', name: 'Glockenspiel', short: 'GLK', role: 'Tiny bright bells', category: 'keys', pitched: true, baseMidi: 84, level: 0.228, reverbSend: 0.5, sustainSteps: 3, color: FAMILY_COLORS.keys, genres: ['pop', 'dream', 'tropical'] },
+  { id: 'koto', kind: 'koto', name: 'Koto', short: 'KTO', role: 'Sharp string', category: 'keys', pitched: true, baseMidi: 62, level: 0.293, reverbSend: 0.34, sustainSteps: 3, color: FAMILY_COLORS.keys, genres: ['hiphop', 'dream', 'afro'] },
+  { id: 'sitar', kind: 'sitar', name: 'Sitar', short: 'SIT', role: 'Buzzing string', category: 'keys', pitched: true, baseMidi: 57, level: 0.938, reverbSend: 0.32, sustainSteps: 4, color: FAMILY_COLORS.keys, genres: ['afro', 'dream', 'hiphop'] },
+  { id: 'uke', kind: 'uke', name: 'Ukulele', short: 'UKE', role: 'Light strum', category: 'keys', pitched: true, baseMidi: 67, level: 0.452, reverbSend: 0.24, sustainSteps: 2, color: FAMILY_COLORS.keys, genres: ['tropical', 'pop'] },
+  { id: 'tubular', kind: 'tubular', name: 'Tubular Bell', short: 'TUB', role: 'Church bell', category: 'keys', pitched: true, baseMidi: 60, level: 0.229, reverbSend: 0.6, sustainSteps: 6, color: FAMILY_COLORS.keys, genres: ['techno', 'dream', 'hiphop'] },
+  { id: 'trumpet', kind: 'trumpet', name: 'Muted Trumpet', short: 'TPT', role: 'Soft brass', category: 'lead', pitched: true, baseMidi: 65, level: 0.736, reverbSend: 0.3, sustainSteps: 3, color: FAMILY_COLORS.keys, genres: ['hiphop', 'rnb', 'afro'] },
+  { id: 'sax', kind: 'sax', name: 'Soft Sax', short: 'SAX', role: 'Breathy reed', category: 'lead', pitched: true, baseMidi: 58, level: 0.343, reverbSend: 0.32, sustainSteps: 3, color: FAMILY_COLORS.keys, genres: ['rnb', 'deep', 'pop'] },
+  { id: 'soarlead', kind: 'soarlead', name: 'Soaring Lead', short: 'SOR', role: 'Singing synth', category: 'lead', pitched: true, baseMidi: 69, level: 0.238, reverbSend: 0.34, sustainSteps: 3, color: FAMILY_COLORS.keys, genres: ['house', 'techno', 'pop'] },
+  { id: 'chip', kind: 'chip', name: 'Chip Lead', short: 'CHP', role: 'Handheld game', category: 'lead', pitched: true, baseMidi: 72, level: 0.245, reverbSend: 0.12, sustainSteps: 2, color: FAMILY_COLORS.keys, genres: ['pop', 'hiphop', 'techno'] },
+  { id: 'hum', kind: 'hum', name: 'Humming', short: 'HUM', role: 'Closed-mouth voice', category: 'lead', pitched: true, baseMidi: 60, level: 0.106, reverbSend: 0.42, sustainSteps: 4, color: FAMILY_COLORS.keys, genres: ['dream', 'rnb', 'afro'] },
+  { id: 'voxchop', kind: 'voxchop', name: 'Vocal Cut', short: 'VCP', role: 'Clipped “ay”', category: 'lead', pitched: true, baseMidi: 67, level: 0.248, reverbSend: 0.3, sustainSteps: 1, color: FAMILY_COLORS.keys, genres: ['tropical', 'house', 'pop'] },
+  { id: 'glasspad', kind: 'glasspad', name: 'Glass Pad', short: 'GLP', role: 'Clear, cold pad', category: 'pads', pitched: true, baseMidi: 60, level: 0.154, reverbSend: 0.65, sustainSteps: 10, color: FAMILY_COLORS.texture, genres: ['techno', 'dream', 'deep'] },
+  { id: 'tapepad', kind: 'tapepad', name: 'Tape Pad', short: 'TPP', role: 'Worn, wavering pad', category: 'pads', pitched: true, baseMidi: 53, level: 0.154, reverbSend: 0.5, sustainSteps: 10, color: FAMILY_COLORS.texture, genres: ['hiphop', 'rnb', 'dream'] },
+  { id: 'fifthspad', kind: 'fifthspad', name: 'Night Pad', short: 'NGT', role: 'Wide, dark pad', category: 'pads', pitched: true, baseMidi: 48, level: 0.194, reverbSend: 0.55, sustainSteps: 10, color: FAMILY_COLORS.texture, genres: ['techno', 'afro', 'deep'] },
+  { id: 'ocean', kind: 'ocean', name: 'Ocean', short: 'OCN', role: 'Slow waves', category: 'pads', pitched: false, baseCutoff: 700, level: 0.437, reverbSend: 0.4, sustainSteps: 16, color: FAMILY_COLORS.texture, genres: ['dream', 'tropical', 'deep'] },
+  { id: 'fall', kind: 'fall', name: 'Fall', short: 'FLL', role: 'Noise that drops', category: 'pads', pitched: false, baseCutoff: 5200, level: 0.209, reverbSend: 0.35, sustainSteps: 8, color: FAMILY_COLORS.texture, genres: ['house', 'techno', 'pop'] },
+  { id: 'impact', kind: 'impact', name: 'Impact', short: 'IMP', role: 'Big low hit', category: 'pads', pitched: false, baseCutoff: 44, level: 0.487, reverbSend: 0.6, sustainSteps: 4, color: FAMILY_COLORS.texture, genres: ['techno', 'pop', 'house'] },
 ];
 
 export const DEFAULT_ROW_INSTRUMENTS: InstrumentKind[] = [

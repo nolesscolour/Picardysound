@@ -234,8 +234,8 @@ export function Board({ pattern, heads, followDraft, barStart, selection, tall, 
     let lit: Element[] = [];
     let shown = -1;
     const paint = () => {
-      const { playhead, live } = heads.get();
-      const head = followDraft ? playhead : live;
+      const { playhead, pages } = heads.get();
+      const head = followDraft ? playhead : pages.beat;
       const step = head < 0 ? -1 : head % loop;
       if (step === shown) return;
       shown = step;

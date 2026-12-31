@@ -5,7 +5,8 @@ import { partOf } from '../data/shuffle';
 import { LanePlayer } from '../audio/lanePlayer';
 import { STOPPED, createHeadStore, type HeadStore } from '../lib/heads';
 import { cellNote, cueCellNote, cueLineChanges, heldLines, layersHaveSound, lineChanges, swingDelay, type PlaybackLayers } from '../lib/layers';
-import { rollStep, type Roll } from '../lib/roll';
+import { pageSteps, type PageSteps, type Rolls } from '../lib/roll';
+import { LANES } from '../lib/lanes';
 import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
 
@@ -13,8 +14,8 @@ type Mode = 'stopped' | 'playing' | 'paused';
 
 interface VisualEvent {
   step: number;
-  /** Step the room played, which differs while a zone is looping. */
-  liveStep: number;
+  /** Steps the room played, which differ while a moment is looping. */
+  pages: PageSteps;
   time: number;
   stepDur: number;
 }
@@ -23,8 +24,8 @@ interface SequencerOptions {
   getLayers: () => PlaybackLayers;
   /** Runs just before the first step of every bar is scheduled. */
   onBar?: () => void;
-  /** The zone being looped in the room, if any. */
-  getRoll?: () => Roll | null;
+  /** Moments being looped, per page and for the whole room. */
+  getRolls?: () => Rolls;
   /** Extra work per scheduled step, such as the count-in click. */
   onSchedule?: (step: number, time: number, stepDur: number) => void;
   /** Let an empty loop run, for recording from nothing. */
@@ -102,6 +103,7 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     const ctx = engine.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    engine.keepUp();
 
     runSteps(clockRef.current, now, now + 0.12, (step, time, late) => {
       if (step >= 0 && step % STEPS === 0) optionsRef.current.onBar?.();
@@ -114,11 +116,11 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
         optionsRef.current.onSchedule?.(step, time, stepDur);
         return stepDur;
       }
-      const liveStep = rollStep(step, optionsRef.current.getRoll?.() ?? null);
+      const pages = pageSteps(step, optionsRef.current.getRolls?.() ?? {});
       optionsRef.current.onSchedule?.(step, time, stepDur);
 
       for (let row = 0; row < ROWS; row++) {
-        const live = cellNote(layers.live, row, liveStep);
+        const live = cellNote(layers.live, row, pages.beat);
         if (live !== null) {
           const inst = getInstrument(layers.live.rowInstruments[row]);
           engine.trigger(
@@ -126,10 +128,11 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
             live.offset,
             time + swingDelay(step, stepDur, layers.live.swing),
             stepDur,
-            velocityFor(inst, liveStep),
+            velocityFor(inst, pages.beat),
             'live',
             live.chord,
             live.gain,
+            'beat',
           );
         }
         const cue = cueCellNote(layers, row, step);
@@ -154,10 +157,10 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
         const to = time + stepDur + swingDelay(step + 1, stepDur, swing);
         return (at: number) => from + at * (to - from);
       };
-      held.live.sync((line) => lineChanges(layers.live, line, liveStep), within(layers.live.swing), heldLines(layers.live));
+      held.live.sync((line) => lineChanges(layers.live, line, line < LANES ? pages.layers : pages.piano), within(layers.live.swing), heldLines(layers.live));
       held.cue.sync((line) => cueLineChanges(layers, line, step), within((layers.cue ?? layers.live).swing), layers.cue ? heldLines(layers.cue) : []);
 
-      queueRef.current.push({ step, liveStep, time, stepDur });
+      queueRef.current.push({ step, pages, time, stepDur });
       if (queueRef.current.length > 16) queueRef.current.splice(0, queueRef.current.length - 16);
       return stepDur;
     });
@@ -184,7 +187,7 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     while (queueRef.current.length > 0 && queueRef.current[0].time <= now + 0.022) {
       latest = queueRef.current.shift();
     }
-    if (latest) heads.set({ playhead: latest.step, live: latest.liveStep, stepDur: latest.stepDur });
+    if (latest) heads.set({ playhead: latest.step, live: latest.pages.all, pages: latest.pages, stepDur: latest.stepDur });
     rafRef.current = requestAnimationFrame(animate);
   }, [engine, heads]);
 
@@ -329,7 +332,11 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
     // The beat only moves in time when the loop has to start off the old grid.
     clockRef.current.step += whole;
     clockRef.current.time -= (shift - whole) * stepDur;
-    queueRef.current = queueRef.current.map((event) => ({ ...event, step: event.step + whole, liveStep: event.liveStep + whole }));
+    queueRef.current = queueRef.current.map((event) => ({
+      ...event,
+      step: event.step + whole,
+      pages: { all: event.pages.all + whole, beat: event.pages.beat + whole, layers: event.pages.layers + whole, piano: event.pages.piano + whole },
+    }));
   }, [position]);
   const nearestStep = useCallback((): number | null => {
     const at = position();

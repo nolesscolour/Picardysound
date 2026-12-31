@@ -32,7 +32,7 @@ describe('starters', () => {
 
 describe('the sound library', () => {
   it('has a recipe for every new sound and something for every style', () => {
-    expect(INSTRUMENTS).toHaveLength(66);
+    expect(INSTRUMENTS).toHaveLength(109);
     expect(INSTRUMENTS.slice(18).every((inst) => inst.kind in PATCHES)).toBe(true);
     for (const { id } of GENRES) {
       const own = INSTRUMENTS.filter((inst) => inst.genres.includes(id));

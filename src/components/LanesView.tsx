@@ -271,7 +271,7 @@ export function LanesView({
     bodyRef.current?.querySelector('.laneRow.is-current')?.scrollIntoView({ block: 'nearest' });
   }, [selection.lane, pattern.lanes.length]);
 
-  const timeline = useTimeline({ loop, bodyRef, headRef, heads, followDraft, mounted: hasLanes });
+  const timeline = useTimeline({ page: 'layers', loop, bodyRef, headRef, heads, followDraft, mounted: hasLanes });
   const { view, from, visible, snap } = timeline;
   /** Null when notes may go anywhere. */
   const grid = snapOn ? snap : null;

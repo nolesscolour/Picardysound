@@ -41,7 +41,7 @@ export class LanePlayer {
     }
     if (!note) return;
     const start = ({ offset, chord }: Pick<SoundingLane, 'offset' | 'chord'>, from?: number) =>
-      this.engine.startHeld(note.kind, offset, time, 0.85, this.bus, chord, gain, { from });
+      this.engine.startHeld(note.kind, offset, time, 0.85, this.bus, chord, gain, { from, zone: lane < LANES ? 'layers' : 'piano' });
     const voices = [start(note, note.from), ...(note.extra ?? []).map((part) => start(part))].filter((voice) => voice !== null);
     if (voices.length > 0) this.voices.set(lane, { key: key!, gain, voices });
   }

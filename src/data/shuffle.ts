@@ -20,6 +20,12 @@ const PART: Partial<Record<InstrumentKind, InstrumentKind>> = {
   sub: 'bass', organbass: 'bass', reese: 'bass', pluckbass: 'bass', funkbass: 'bass', growl: 'acid', bass808: 'kickBoom',
   epiano: 'organ', housepiano: 'stab', dustykeys: 'organ', pluck: 'kalimba', marimba: 'kalimba', steel: 'kalimba', musicbox: 'bells', harp: 'bells', nylon: 'guitar',
   supersaw: 'piano', whistle: 'piano', retrolead: 'piano', brass: 'stab', flute: 'piano', vox: 'guitar', choir: 'pad', strings: 'pad', dreampad: 'pad', warmpad: 'pad', shimmer: 'breath',
+  kickClub: 'kick', kickDusty: 'kickBoom', snareRound: 'clap', snareBrush: 'clap', clapTight: 'clap', hatSizzle: 'ohat', hatPedal: 'hat', splash: 'riser',
+  tomHigh: 'rim', shekere: 'shaker', guiro: 'shaker', agogo: 'conga', triangleBell: 'ohat', timbale: 'conga', woodblock: 'rim', talkdrum: 'conga',
+  udu: 'conga', roundbass: 'bass', wobblebass: 'bass', rubberbass: 'bass', pickbass: 'bass', squarebass: 'bass', clav: 'stab', toypiano: 'bells',
+  harpsi: 'guitar', vibes: 'bells', glock: 'bells', koto: 'guitar', sitar: 'guitar', uke: 'guitar', tubular: 'bells', trumpet: 'piano',
+  sax: 'piano', soarlead: 'piano', chip: 'piano', hum: 'piano', voxchop: 'guitar', glasspad: 'pad', tapepad: 'pad', fifthspad: 'pad',
+  ocean: 'rain', fall: 'riser', impact: 'riser',
 };
 export const partOf = (kind: InstrumentKind): InstrumentKind => PART[kind] ?? kind;
 

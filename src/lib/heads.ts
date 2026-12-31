@@ -1,8 +1,12 @@
+import type { PageSteps } from './roll';
+
 export interface Heads {
   /** Steps since the loop started, not wrapped. -1 when stopped. */
   playhead: number;
-  /** Same, but following any looped zone in the room. */
+  /** Same, but following a loop held on the whole room. */
   live: number;
+  /** What each page is playing, which differs while that page is looping a moment. */
+  pages: PageSteps;
   /** Seconds per step. */
   stepDur: number;
 }
@@ -17,7 +21,7 @@ export interface HeadStore {
   subscribe: (listener: () => void) => () => void;
 }
 
-export const STOPPED: Heads = { playhead: -1, live: -1, stepDur: 0.14 };
+export const STOPPED: Heads = { playhead: -1, live: -1, pages: { all: -1, beat: -1, layers: -1, piano: -1 }, stepDur: 0.14 };
 
 export function createHeadStore(): HeadStore {
   let heads = STOPPED;

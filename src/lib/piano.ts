@@ -1,7 +1,8 @@
 import { snapToScale, stepInScale, type ScaleId } from '../audio/harmony';
 import { clamp } from '../audio/theory';
 import { STEPS, getInstrument, isInstrumentKind, type InstrumentKind } from '../data/instruments';
-import { SHORTEST, addNote, coerceMarks, coerceSpan, homePitch, levelNote, markNote, marksOf, moveNote, resizeLane, spanOf, toFine, type HeldNote, type Lane } from './lanes';
+import { splitBend, type BendPoint } from './bend';
+import { SHORTEST, addNote, bendNote, coerceMarks, coerceSpan, homePitch, levelNote, markNote, marksOf, moveNote, resizeLane, spanOf, toFine, type HeldNote, type Lane } from './lanes';
 import { coerceLevel, levelOf, withLevel } from './level';
 
 /** Three octaves either side of a sound's own note. */
@@ -117,8 +118,8 @@ const place = (piano: Piano, note: HeldNote, offset: number, loop = Infinity): P
   withLine(piano, offset, (line) => {
     const added = addNote(line, note.start, note.length, loop);
     if (added === line) return line;
-    const { glide, tied } = note;
-    return levelNote(markNote(added, note.start, { ...(glide ? { glide } : {}), ...(tied ? { tied } : {}) }), note.start, levelOf(note));
+    const { glide, tied, bend } = note;
+    return levelNote(bendNote(markNote(added, note.start, { ...(glide ? { glide } : {}), ...(tied ? { tied } : {}) }), note.start, bend), note.start, levelOf(note));
   });
 
 /** Sounds sit on different notes. The tune stays in the same key, in the new sound's own register. */
@@ -156,12 +157,13 @@ export function coercePiano(raw: unknown, loop: number): Piano {
 }
 
 /** Write a note that was held on the keys. `start` counts on from the start of playback and wraps with the loop. */
-export function recordPiano(piano: Piano, start: number, length: number, offset: number, whole: number, glide = false): Piano {
+export function recordPiano(piano: Piano, start: number, length: number, offset: number, whole: number, glide = false, bend?: BendPoint[]): Piano {
   const loop = spanOf(piano, whole);
   const from = Math.min(toFine(start % loop), loop - SHORTEST);
   const total = Math.max(SHORTEST, Math.min(toFine(length), loop));
   const first = Math.min(total, loop - from);
   // Playing over the same note again replaces what it covers.
+  const [here, over] = splitBend(bend, first);
   const write = (current: Piano, at: number, span: number, tied = false) =>
     withLine(current, offset, (line) => {
       const clear = line.notes.filter((note) => note.start >= at + span || note.start + note.length <= at);
@@ -169,7 +171,7 @@ export function recordPiano(piano: Piano, start: number, length: number, offset:
         .filter((note) => note.start < at && note.start + note.length > at && at - note.start >= SHORTEST)
         .map((note) => ({ ...note, length: at - note.start }));
       const added = addNote({ ...line, notes: sorted([...clear, ...cut]) }, at, span, loop);
-      return tied ? markNote(added, at, { tied: true }) : glide ? markNote(added, at, { glide: true }) : added;
+      return bendNote(markNote(added, at, tied ? { tied: true } : glide ? { glide: true } : {}), at, tied ? over : total > first ? here : bend);
     });
   const written = write(piano, from, first);
   return total - first >= SHORTEST ? write(written, 0, total - first, true) : written;

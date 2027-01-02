@@ -32,6 +32,14 @@ npm test          # unit tests (Vitest)
 
 **Keys and loop recording.** Open Keys on Layers or Piano for a full keyboard. Press Record, wait for four beats and play: how long you hold a key is how long the note lasts. Press Loop it, and the take repeats at the shortest clean length that holds it (1, 2 or 4 beats, or 1, 2 or 4 bars), with the blank space cut off. The strip above the keys shows where it will loop as you play. Keep playing to add to it, then press Done. If nothing else is sounding, your first note becomes beat 1. Over a beat, notes stay where you heard them. Sustain, Slide, Chords and Easy keys change how the keys play, and the strip on the left bends what you hold (bends are heard, not recorded). Dimmed keys are outside your scale and play the note beside them.
 
+**Energy.** The slider above the tiles thins the beat out or fills it in. It never changes your tiles: resting ones dim, added ones show as dots, and pressing the slider twice brings back what you wrote.
+
+**Speed.** A row can run at half or double speed, from the menu behind its name. On Layers and Piano, Double speed and Half speed in the ⟲ menu squeeze or stretch the notes themselves.
+
+**Bends.** The bend strip is recorded with the note and drawn on it. The wave key in the note bar takes it off.
+
+**Follow.** With 2 or 4 bars, or zoomed in, the target key keeps what is playing on screen.
+
 **Repeats.** A layer, or the piano, can start again sooner than the loop. Its first round is solid and the repeats are faint, and you can edit any of them. The ⟲ key changes the length.
 
 **New beat.** On the home page and on Beat. Start empty, or from one of nine styles. Each style loads a whole loop: beat, layers, a tune, tempo and scale. Undo brings yours back. The sound menu can be narrowed to the same styles, and its family row jumps to drums, bass, keys and so on.
@@ -47,6 +55,8 @@ npm test          # unit tests (Vitest)
 **Heavy loops.** If a loop asks for more than the device can play, new notes are skipped until it keeps up, and a message says so. The beat stays in time.
 
 **Headphone cue.** The Cue key sits beside Play. It asks which outputs to use the first time, and after that one press turns it on or off. Hear your edits before the room does, using two outputs or a DJ splitter cable. Drop swaps them in on the next bar. Two outputs need Safari 18.4+, or desktop Chrome, Edge or Firefox.
+
+**Audio.** Tools, then Download as audio, makes a WAV: about 15 seconds, 30, a minute, or one round that repeats without a gap. Pads aren’t in it.
 
 **Files.** Tools, then Download loop, saves one `.picardy` file with your tiles, layers, pads and recordings. Import loop opens it on any device. Only files made by Picardysound open; edited or damaged ones are refused. Importing never replaces your own recordings, and Undo brings your last loop back.
 

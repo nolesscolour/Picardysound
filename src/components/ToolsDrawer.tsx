@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { MidiApi } from '../hooks/useMidi';
-import { CircleHelp, Download, Ear, EarOff, Eraser, FolderOpen, Headphones, House, KeyboardMusic, Maximize, Minimize, Redo2, RefreshCw, Share2, Undo2, X } from 'lucide-react';
+import { AudioLines, CircleHelp, Download, Ear, EarOff, Eraser, FolderOpen, Headphones, House, KeyboardMusic, Maximize, Minimize, Redo2, RefreshCw, Share2, Undo2, X } from 'lucide-react';
 
 const MIDI_TEXT: Record<MidiApi['state'], string> = {
   unsupported: 'Safari can’t use one. Chrome, Edge and Firefox on a computer can',
@@ -23,6 +23,8 @@ interface ToolsDrawerProps {
   onHoverToggle: () => void;
   onShare: () => void;
   onDownload: () => void;
+  /** Missing when there is nothing to hear. */
+  onAudio?: () => void;
   onImport: () => void;
   /** Put back the loop you had before a shared one opened. Missing when there isn't one. */
   onMine?: () => void;
@@ -43,6 +45,7 @@ export function ToolsDrawer({
   updateReady,
   onHome,
   onDownload,
+  onAudio,
   onImport,
   onMine,
   canUndo,
@@ -174,13 +177,23 @@ export function ToolsDrawer({
           </span>
         </button>
 
+        <button type="button" className="toolLine" disabled={!onAudio} onClick={onAudio}>
+          <span className="toolLineIcon" aria-hidden="true">
+            <AudioLines size={17} />
+          </span>
+          <span className="toolText">
+            <strong>Download as audio</strong>
+            <small>{onAudio ? 'For videos, messages and other apps' : 'Nothing to hear yet'}</small>
+          </span>
+        </button>
+
         <button type="button" className="toolLine" onClick={onDownload}>
           <span className="toolLineIcon" aria-hidden="true">
             <Download size={17} />
           </span>
           <span className="toolText">
             <strong>Download loop</strong>
-            <small>One file with your layers, pads and recordings</small>
+            <small>To open again here, pads and recordings too</small>
           </span>
         </button>
 

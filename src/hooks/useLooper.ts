@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { STEPS } from '../data/instruments';
 import { spanOf, type HeldNote } from '../lib/lanes';
 import { LONGEST, finishTake, playInto, spanFor, type LoopTarget, type TakeNote } from '../lib/looper';
+import { bendFrom, pushBend, type BendPoint } from '../lib/bend';
 import { stepsIn, type PatternSnapshot } from '../lib/state';
 import type { SequencerApi } from './useSequencer';
 import { useEvent } from './useEvent';
@@ -42,6 +43,8 @@ interface LooperOptions {
 
 /** Longest delay to make up for, in milliseconds. */
 const LATEST = 250;
+/** Seconds without a movement after which the bend strip was being held still, not moving slowly. */
+const HELD_STILL = 0.09;
 /** Keys this close together, in steps, are one chord. */
 const TOGETHER = 0.5;
 /** Step counted from before the loop starts, in four beats. */
@@ -65,6 +68,10 @@ export function useLooper(options: LooperOptions) {
   const lastOnRef = useRef<{ at: number; start: number } | null>(null);
   const openRef = useRef(new Map<string, { start: number; offset: number; glide?: true }>());
 
+  /** Everything the bend strip has done during this take. */
+  const traceRef = useRef<BendPoint[]>([]);
+  const bentRef = useRef(0);
+
   const setStage = useCallback((next: LooperStage) => {
     stageRef.current = next;
     optionsRef.current.runningRef.current = next !== 'idle';
@@ -75,6 +82,8 @@ export function useLooper(options: LooperOptions) {
     lastOnRef.current = null;
     notesRef.current = [];
     openRef.current.clear();
+    // A strip that is already held counts from the start.
+    traceRef.current = bentRef.current === 0 ? [] : [[-1e6, bentRef.current]];
   };
 
   /** Where the press or release being handled really happened. A busy screen can deliver it late, but it is stamped on time. */
@@ -84,6 +93,25 @@ export function useLooper(options: LooperOptions) {
     if (at === null || !stamp) return at;
     const late = Math.max(0, Math.min(LATEST, performance.now() - stamp));
     return at - late / (60000 / optionsRef.current.getPattern().bpm / 4);
+  };
+
+  /** The strip moved. */
+  const bend = useEvent((semitones: number) => {
+    bentRef.current = semitones;
+    if (stageRef.current === 'idle') {
+      clear();
+      return;
+    }
+    const at = touchedAt();
+    if (at === null) return;
+    pushBend(traceRef.current, at, semitones, HELD_STILL / (60 / optionsRef.current.getPattern().bpm / 4));
+    // Nobody holds a note this long. Without it an hour of playing would never be let go of.
+    if (traceRef.current.length > 6000) traceRef.current = traceRef.current.slice(-3000);
+  });
+
+  const withBend = (note: TakeNote): TakeNote => {
+    const curve = bendFrom(traceRef.current, note.start, note.length);
+    return curve ? { ...note, bend: curve } : note;
   };
 
   /** Where a key press lands. Null while it's too early to count. */
@@ -119,7 +147,7 @@ export function useLooper(options: LooperOptions) {
   /** Close every note that is still held, as of now. */
   const closeOpen = () => {
     const at = now();
-    if (at !== null) for (const note of openRef.current.values()) notesRef.current.push({ ...note, length: Math.max(0.25, at - note.start) });
+    if (at !== null) for (const note of openRef.current.values()) notesRef.current.push(withBend({ ...note, length: Math.max(0.25, at - note.start) }));
     openRef.current.clear();
   };
 
@@ -174,7 +202,7 @@ export function useLooper(options: LooperOptions) {
     openRef.current.delete(id);
     const at = now();
     if (at === null) return;
-    const played = { ...note, length: Math.max(optionsRef.current.snap ? 1 : 0.25, at - note.start) };
+    const played = withBend({ ...note, length: Math.max(optionsRef.current.snap ? 1 : 0.25, at - note.start) });
     if (stageRef.current === 'adding') optionsRef.current.apply((latest) => playInto(latest, targetRef.current, played), { coalesce: 'record' });
     else notesRef.current.push(played);
   });
@@ -243,7 +271,7 @@ export function useLooper(options: LooperOptions) {
     return { notes: notes.map((note) => ({ ...note, start: note.start - first })), width, head: Math.min(elapsed, width), willLoop };
   }, [sequencer]);
 
-  return { stage, start, loopIt, finish, noteOn, noteOff, beatsLeft, picture };
+  return { stage, start, loopIt, finish, noteOn, noteOff, bend, beatsLeft, picture };
 }
 
 export type LooperApi = ReturnType<typeof useLooper>;

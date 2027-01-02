@@ -11,6 +11,8 @@ import { ROWS, STEPS, getInstrument, noteFor, type InstrumentKind } from '../dat
 import { formatSigned } from '../audio/theory';
 import type { HeadStore } from '../lib/heads';
 import { resolveKind, type Feel } from '../lib/layers';
+import { withEnergy } from '../lib/energy';
+import { SPEED_LABELS, SPEED_MARKS, cellUnder, type Speed } from '../lib/speed';
 import { LEVEL_MAX, LEVEL_REST } from '../lib/level';
 import { startLevelDrag } from '../hooks/useLevelDrag';
 import { stepsIn, type PatternSnapshot } from '../lib/state';
@@ -65,6 +67,9 @@ interface RowProps {
   rowLevel: number;
   levelMode: boolean;
   muted: boolean;
+  speed: Speed;
+  /** Which tiles sound at this energy, as ones and zeros, or null when it's exactly the ones you placed. */
+  played: string | null;
   feel: Feel;
   barStart: number;
   /** Selected step if this row is selected, otherwise -1. */
@@ -85,6 +90,8 @@ const TileRow = memo(function TileRow({
   rowLevel,
   levelMode,
   muted,
+  speed,
+  played,
   feel,
   barStart,
   selected,
@@ -146,10 +153,11 @@ const TileRow = memo(function TileRow({
           onClick={(event) => (tall ? actions.onSelectRow(row) : actions.onOpenPicker(row, event.currentTarget))}
           aria-haspopup={tall ? undefined : 'dialog'}
           aria-pressed={tall ? isCurrent : undefined}
-          aria-label={tall ? `Select ${inst.name}, row ${row + 1}` : `Row ${row + 1}: ${inst.name}${muted ? ', muted' : ''}. Change sound`}
+          aria-label={tall ? `Select ${inst.name}, row ${row + 1}` : `Row ${row + 1}: ${inst.name}${muted ? ', muted' : ''}${speed !== 1 ? `, ${SPEED_LABELS[speed].toLowerCase()} speed` : ''}. Change sound or speed`}
           title={tall ? inst.name : 'Change sound'}
         >
           <span className="rowName">{tall ? (levelMode ? rowLevel : inst.short) : inst.name}</span>
+          {speed !== 1 && <span className="rowSpeed" aria-hidden="true">{SPEED_MARKS[speed]}</span>}
         </button>
         {!tall && (
           <>
@@ -190,6 +198,7 @@ const TileRow = memo(function TileRow({
               const isOn = tiles[step];
               const tuned = cellPitch[step];
               const level = cellLevel[step] ?? LEVEL_REST;
+              const sounds = played === null ? isOn : played[step] === '1';
               const showLevel = isOn && (levelMode || level !== LEVEL_REST);
               const place = tiles.length > STEPS ? `bar ${Math.floor(step / STEPS) + 1}, step ${(step % STEPS) + 1}` : `step ${step + 1}`;
               return (
@@ -200,10 +209,10 @@ const TileRow = memo(function TileRow({
                   data-tile
                   data-row={row}
                   data-step={step}
-                  className={`tile ${isOn ? 'is-on' : ''} ${selected === step ? 'is-selected' : ''} ${showLevel ? 'has-level' : ''}`}
+                  className={`tile ${isOn ? 'is-on' : ''} ${selected === step ? 'is-selected' : ''} ${showLevel ? 'has-level' : ''} ${isOn && !sounds ? 'is-resting' : ''} ${!isOn && sounds ? 'is-extra' : ''}`}
                   style={showLevel ? ({ '--level': level / LEVEL_MAX } as CSSProperties) : undefined}
                   aria-pressed={isOn}
-                  aria-label={`${inst.name}, ${place}, ${isOn ? 'on' : 'off'}, sounds ${heard(step)}${isOn && level !== LEVEL_REST ? `, volume ${level}%` : ''}`}
+                  aria-label={`${inst.name}, ${place}, ${isOn ? 'on' : 'off'}${isOn && !sounds ? ', resting' : !isOn && sounds ? ', filled in by Energy' : ''}, sounds ${heard(step)}${isOn && level !== LEVEL_REST ? `, volume ${level}%` : ''}`}
                   tabIndex={tabStop && selected === step ? 0 : -1}
                   onPointerDown={(event) => actions.onTilePointerDown(event, row, step)}
                   onPointerEnter={() => actions.onTilePointerEnter(row, step)}
@@ -227,20 +236,35 @@ export function Board({ pattern, heads, followDraft, barStart, selection, tall, 
   const gridRef = useRef<HTMLDivElement>(null);
   const loop = stepsIn(pattern);
 
+  const speeds = useSteady(pattern.rowSpeed);
+  const played = pattern.energy === 0 ? null : withEnergy(pattern).tiles;
+
   // The moving column is painted straight onto the page. React never hears about it.
   useEffect(() => {
     const grid = gridRef.current;
     if (!grid) return;
     let lit: Element[] = [];
-    let shown = -1;
+    let shown = -2;
     const paint = () => {
       const { playhead, pages } = heads.get();
       const head = followDraft ? playhead : pages.beat;
-      const step = head < 0 ? -1 : head % loop;
-      if (step === shown) return;
-      shown = step;
+      if (head === shown) return;
+      shown = head;
       lit.forEach((cell) => cell.removeAttribute('data-now'));
-      lit = step < 0 ? [] : Array.from(grid.querySelectorAll(`[data-step="${step}"]`));
+      lit = [];
+      if (head < 0) return;
+      const find = (selector: string) => {
+        const cell = grid.querySelector(selector);
+        if (cell) lit.push(cell);
+      };
+      find(`.stepHeader [data-step="${head % loop}"]`);
+      for (let row = 0; row < ROWS; row++) {
+        const speed = speeds[row];
+        const cell = cellUnder(head, speed, loop);
+        find(`#tile-${row}-${cell}`);
+        // Two tiles go by in one step.
+        if (speed === 2) find(`#tile-${row}-${cell + 1}`);
+      }
       lit.forEach((cell) => cell.setAttribute('data-now', ''));
     };
     paint();
@@ -249,7 +273,7 @@ export function Board({ pattern, heads, followDraft, barStart, selection, tall, 
       unsubscribe();
       lit.forEach((cell) => cell.removeAttribute('data-now'));
     };
-  }, [barStart, followDraft, heads, loop]);
+  }, [barStart, followDraft, heads, loop, speeds]);
 
   const feel = useFeel(pattern);
   const row = selection.row;
@@ -294,6 +318,8 @@ export function Board({ pattern, heads, followDraft, barStart, selection, tall, 
             rowLevel={pattern.rowLevel[index]}
             levelMode={levelMode}
             muted={pattern.rowMuted[index]}
+            speed={pattern.rowSpeed[index]}
+            played={played && played[index].map(Number).join('')}
             feel={feel}
             barStart={barStart}
             selected={row === index ? selection.step : -1}
@@ -305,6 +331,13 @@ export function Board({ pattern, heads, followDraft, barStart, selection, tall, 
       </div>
     </div>
   );
+}
+
+/** The same list until something in it changes. */
+function useSteady<T>(list: T[]): T[] {
+  const ref = useRef(list);
+  if (ref.current.join() !== list.join()) ref.current = list;
+  return ref.current;
 }
 
 /** Key, scale and chord as one stable object, so rows only redraw when one of them changes. */

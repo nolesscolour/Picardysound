@@ -1,6 +1,7 @@
 import { clamp } from '../audio/theory';
 import { PITCH_RANGE, getInstrument, noteFor, type InstrumentKind } from '../data/instruments';
-import { CHORD_MAX, LANES, NOTE_RANGE, SHORTEST, addNote, freeSpan, homePitch, markNote, spanOf, stretchEnd, toFine, tuneNote, type Lane } from './lanes';
+import { splitBend, type BendPoint } from './bend';
+import { CHORD_MAX, LANES, NOTE_RANGE, SHORTEST, addNote, bendNote, freeSpan, homePitch, markNote, spanOf, stretchEnd, toFine, tuneNote, type Lane } from './lanes';
 import { resolveKind, type Feel } from './layers';
 import { stepsIn, type PatternSnapshot } from './state';
 
@@ -58,10 +59,11 @@ interface Played {
   /** Tuning of the sound itself. */
   offset: number;
   glide?: true;
+  bend?: BendPoint[];
 }
 
 function place(lanes: Lane[], index: number, played: Played, loop: number): Lane[] {
-  const { start, length, offset } = played;
+  const { start, length, offset, bend } = played;
   const { kind, span } = lanes[index];
   const end = start + length;
   const edit = (at: number, change: (lane: Lane) => Lane) => lanes.map((lane, i) => (i === at ? change(lane) : lane));
@@ -76,13 +78,14 @@ function place(lanes: Lane[], index: number, played: Played, loop: number): Lane
     const chord = block.chord ?? [];
     if (up === 0 || chord.includes(up)) {
       // The same key again: it lasts as long as the longer press.
-      return edit(index, (lane) => stretchEnd(lane, block.start, Math.max(end, block.start + block.length), loop));
+      return edit(index, (lane) => stretchEnd(bendNote(lane, block.start, bend ?? block.bend), block.start, Math.max(end, block.start + block.length), loop));
     }
     if (chord.length < CHORD_MAX && Math.abs(up) <= NOTE_RANGE) {
       return edit(index, (lane) => {
         const { glide, tied } = block;
         const grown = markNote(lane, block.start, { chord: [...chord, up].sort((a, b) => a - b), ...(glide ? { glide } : {}), ...(tied ? { tied } : {}) });
-        return stretchEnd(grown, block.start, Math.max(end, block.start + block.length), loop);
+        // The strip bends every finger alike, so one curve does for the whole chord.
+        return stretchEnd(bendNote(grown, block.start, bend ?? block.bend), block.start, Math.max(end, block.start + block.length), loop);
       });
     }
   }
@@ -100,11 +103,11 @@ function place(lanes: Lane[], index: number, played: Played, loop: number): Lane
     if (!same) continue;
     const { from, to } = freeSpan(lane, same.start, loop, same.start);
     const at = Math.max(from, Math.min(same.start, start));
-    const next = { ...same, start: at, length: Math.min(to, Math.max(same.start + same.length, end)) - at };
+    const next = { ...same, ...(bend ? { bend } : {}), start: at, length: Math.min(to, Math.max(same.start + same.length, end)) - at };
     return edit(i, () => ({ ...lane, notes: lane.notes.map((note) => (note === same ? next : note)) }));
   }
   const free = reaches.find((i) => !overlaps(lanes[i], start, length));
-  const write = (lane: Lane) => markNote(tuneNote(addNote(lane, start, length, loop), start, clamp(offset - lane.pitch, -NOTE_RANGE, NOTE_RANGE)), start, played.glide ? { glide: true } : {});
+  const write = (lane: Lane) => bendNote(markNote(tuneNote(addNote(lane, start, length, loop), start, clamp(offset - lane.pitch, -NOTE_RANGE, NOTE_RANGE)), start, played.glide ? { glide: true } : {}), start, bend);
   if (free !== undefined) return edit(free, write);
   // A note held under others needs a line of its own.
   if (lanes.length < LANES) return [...lanes, write({ ...(span ? { span } : {}), kind, pitch: lanes[index].pitch, muted: false, notes: [] })];
@@ -113,14 +116,15 @@ function place(lanes: Lane[], index: number, played: Played, loop: number): Lane
 }
 
 /** Write a note that was held on the keys. `start` counts on from the start of playback and wraps with the layer. */
-export function recordHeld(pattern: PatternSnapshot, index: number, start: number, length: number, offset: number, glide?: true): PatternSnapshot {
+export function recordHeld(pattern: PatternSnapshot, index: number, start: number, length: number, offset: number, glide?: true, bend?: BendPoint[]): PatternSnapshot {
   const lane = pattern.lanes[index];
   if (!lane) return pattern;
   const loop = spanOf(lane, stepsIn(pattern));
   const from = Math.min(toFine(start % loop), loop - SHORTEST);
   const total = Math.max(SHORTEST, Math.min(toFine(length), loop));
   const first = Math.min(total, loop - from);
-  const lanes = place(pattern.lanes, index, { start: from, length: first, offset, glide }, loop);
+  const [here, over] = splitBend(bend, first);
+  const lanes = place(pattern.lanes, index, { start: from, length: first, offset, glide, bend: total > first ? here : bend }, loop);
   const rest = total - first;
   if (rest < SHORTEST) return { ...pattern, lanes };
   // Held across the end: the rest belongs at the top of the same line, carrying on without being struck
@@ -140,6 +144,6 @@ export function recordHeld(pattern: PatternSnapshot, index: number, start: numbe
     // The rest of the same chord came over the join before it.
     return up === 0 || chord.includes(up) || chord.length >= CHORD_MAX ? item : markNote(item, 0, { tied: true, chord: [...chord, up].sort((a, b) => a - b) });
   };
-  const begin = (item: Lane) => markNote(tuneNote(addNote(item, 0, rest, loop), 0, offset - item.pitch), 0, { tied: true });
+  const begin = (item: Lane) => bendNote(markNote(tuneNote(addNote(item, 0, rest, loop), 0, offset - item.pitch), 0, { tied: true }), 0, over);
   return { ...pattern, lanes: lanes.map((item, i) => (i === host ? carry(item) : item)) };
 }

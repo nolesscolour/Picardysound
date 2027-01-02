@@ -6,7 +6,7 @@ import { useEvent } from '../hooks/useEvent';
 import { drawnSpan, settle, useTimeline, type View } from '../hooks/useTimeline';
 import type { HeadStore } from '../lib/heads';
 import { NOTE_KEYS } from '../lib/keys';
-import { SHORTEST, addNote, freeSpan, homePitch, lengthLabel, levelNote, markNote, removeNote, spanOf, stretchEnd, stretchStart, toFine, type HeldNote } from '../lib/lanes';
+import { SHORTEST, addNote, bendNote, freeSpan, homePitch, lengthLabel, levelNote, markNote, removeNote, spanOf, stretchEnd, stretchStart, toFine, type HeldNote } from '../lib/lanes';
 import { LEVEL_MAX, LEVEL_REST, dragLevel, levelOf, withLevel } from '../lib/level';
 import { findNote, inKey, lineOf, movePianoNote, pianoRows, removePianoNote, rowOf, withLine, type Feel, type Piano, type PianoNoteId } from '../lib/piano';
 import { SWIPE_START } from '../lib/swipe';
@@ -14,7 +14,7 @@ import { stepsIn, type PatternSnapshot } from '../lib/state';
 import { useFeel } from './Board';
 import { repeats } from './LanesView';
 import { PageMute } from './PageMute';
-import { NoteBar, RepeatKey, Ruler, SnapAndZoom, gridStyle } from './Timeline';
+import { BendLine, NoteBar, RepeatKey, Ruler, SnapAndZoom, gridStyle } from './Timeline';
 
 interface PianoViewProps {
   pattern: PatternSnapshot;
@@ -25,6 +25,8 @@ interface PianoViewProps {
   levelMode: boolean;
   snapOn: boolean;
   onToggleSnap: () => void;
+  follow: boolean;
+  onFollow: (on: boolean) => void;
   /** `live` edits belong to a drag and share one undo. */
   onEdit: (change: (piano: Piano) => Piano, live?: boolean) => void;
   onGestureStart: () => void;
@@ -43,6 +45,8 @@ interface PianoViewProps {
   onToggleKeys: () => void;
   /** Choose how soon the piano starts again. */
   onRepeat: (span: number) => void;
+  /** Run it twice as fast (0.5) or half as fast (2). */
+  onPace: (factor: 0.5 | 2) => void;
   /** The computer's own keyboard plays too, so show its letters. */
   showKeys: boolean;
 }
@@ -162,6 +166,7 @@ const PianoNotes = memo(function PianoNotes({ piano, loop, feel, view, places, s
         onClick={(event) => event.detail === 0 && onSelect(note)}
         onDoubleClick={() => onRemove(note)}
       >
+        <BendLine bend={note.bend} length={note.length} />
         <i aria-hidden="true" />
         <span aria-hidden="true">{levelMode ? `${level}%` : name}</span>
       </button>
@@ -184,6 +189,8 @@ export function PianoView({
   levelMode,
   snapOn,
   onToggleSnap,
+  follow,
+  onFollow,
   onEdit,
   onGestureStart,
   onGestureEnd,
@@ -198,6 +205,7 @@ export function PianoView({
   keysOpen,
   onToggleKeys,
   onRepeat,
+  onPace,
   showKeys,
 }: PianoViewProps) {
   const { piano } = pattern;
@@ -213,7 +221,7 @@ export function PianoView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
-  const timeline = useTimeline({ page: 'piano', loop, bodyRef: scrollRef, headRef, heads, followDraft, mounted: true });
+  const timeline = useTimeline({ page: 'piano', loop, bodyRef: scrollRef, headRef, heads, followDraft, follow, onFollow, mounted: true });
   const { view, from, visible, snap } = timeline;
   /** Null when notes may go anywhere. */
   const grid = snapOn ? snap : null;
@@ -467,13 +475,15 @@ export function PianoView({
             }
             glide={chosen?.glide === true}
             onGlide={() => chosen && onEdit((current) => withLine(current, chosen.offset, (line) => markNote(line, chosen.start, chosen.glide ? {} : { glide: true })))}
+            bent={chosen?.bend !== undefined}
+            onStraighten={() => chosen && onEdit((current) => withLine(current, chosen.offset, (line) => bendNote(line, chosen.start, undefined)))}
             onRemove={() => chosen && remove(chosen)}
             onGestureStart={onGestureStart}
             onGestureEnd={onGestureEnd}
           />
         )}
         <div className="laneExtras">
-          <RepeatKey span={own} onChange={onRepeat} />
+          <RepeatKey span={own} onChange={onRepeat} onPace={onPace} />
           <SnapAndZoom timeline={timeline} snapOn={snapOn} onToggleSnap={onToggleSnap} around={chosen ? chosen.start + chosen.length / 2 : from + visible / 2} />
           <button type="button" className="key hasText keysKey" aria-pressed={keysOpen} aria-label="Keyboard" onClick={onToggleKeys} title="Play and record">
             <KeyboardMusic size={18} aria-hidden="true" />

@@ -2,18 +2,16 @@ import { stepInScale, type ScaleId } from '../audio/harmony';
 import { PITCH_RANGE, STEPS, getInstrument, isInstrumentKind, type InstrumentKind } from '../data/instruments';
 import { clamp } from '../audio/theory';
 import { coerceLevel, levelOf, withLevel } from './level';
+import { bendKey, coerceBend, scaleBend, type BendPoint } from './bend';
+import { toFine } from './fine';
+
+export { FINE, toFine } from './fine';
 
 /** Held notes that play under the tiles. The interface calls these Layers. */
 export const LANES = 16;
 
-/**
- * Smallest move a note can make, in steps: about 4 ms, which nobody can hear as a jump. A power of
- * two keeps every position exact, and notes are found by their start, so that matters.
- */
-export const FINE = 1 / 32;
 /** Shortest note, in steps. Any shorter and there is nothing to see or grab. */
 export const SHORTEST = 1 / 4;
-export const toFine = (steps: number) => Math.round(steps / FINE) * FINE;
 
 /** Furthest a note may sit from its layer's own pitch. Four octaves, enough for a full keyboard either side. */
 export const NOTE_RANGE = 48;
@@ -37,6 +35,8 @@ export interface HeldNote {
   glide?: true;
   /** Carries on a note that ran over the end of the loop, so it isn't struck again. */
   tied?: true;
+  /** How the bend strip moved while it was played. */
+  bend?: BendPoint[];
 }
 
 /** Anything with notes that can repeat sooner than the whole loop. */
@@ -213,6 +213,34 @@ export function markNote(lane: Lane, start: number, marks: Pick<HeldNote, 'chord
   return marksOf(next) === marksOf(note) ? lane : replaceNote(lane, start, next);
 }
 
+export function bendNote(lane: Lane, start: number, bend: BendPoint[] | undefined): Lane {
+  const note = lane.notes.find((item) => item.start === start);
+  if (!note || bendKey(note.bend) === bendKey(bend)) return lane;
+  const { bend: _bend, ...rest } = note;
+  return replaceNote(lane, start, { ...rest, ...(bend ? { bend } : {}) });
+}
+
+/** Whether something repeating every `span` steps can run twice as fast (0.5) or half as fast (2). */
+export const canPace = (span: number, factor: 0.5 | 2): boolean => (SPANS as readonly number[]).includes(span * factor);
+
+/** Squeeze or stretch every note, and how soon they repeat with them. `loop` must have room for the result. */
+export function paceLane(lane: Lane, factor: 0.5 | 2, from: number, loop: number): Lane {
+  const span = from * factor;
+  const notes: HeldNote[] = [];
+  lane.notes.forEach((note, index) => {
+    const start = toFine(note.start * factor);
+    const after = lane.notes[index + 1];
+    const room = (after ? toFine(after.start * factor) : span) - start;
+    // Notes too short to squeeze keep their length, unless the next one is in the way.
+    const length = Math.min(Math.max(SHORTEST, toFine(note.length * factor)), room);
+    if (length < SHORTEST) return;
+    const { bend, ...rest } = note;
+    const bent = scaleBend(bend, factor);
+    notes.push({ ...rest, start, length, ...(bent ? { bend: bent } : {}) });
+  });
+  return withoutSpan(lane, notes, span < loop ? span : undefined);
+}
+
 export function levelNote(lane: Lane, start: number, level: number): Lane {
   const note = lane.notes.find((item) => item.start === start);
   const next = note && withLevel(note, level);
@@ -230,7 +258,7 @@ export function resizeLane(lane: Lane, from: number, to: number): Lane {
 }
 
 /** Extra marks on a note, as text, for telling two loops apart. */
-export const marksOf = (note: HeldNote) => `${note.chord ? `c${note.chord.join('.')}` : ''}${note.glide ? 'g' : ''}${note.tied ? 't' : ''}`;
+export const marksOf = (note: HeldNote) => `${note.chord ? `c${note.chord.join('.')}` : ''}${note.glide ? 'g' : ''}${note.tied ? 't' : ''}${bendKey(note.bend)}`;
 
 /** Length in words a beginner would use. */
 export function lengthLabel(steps: number): string {
@@ -249,12 +277,13 @@ export function coerceSpan(value: unknown, loop: number): number | undefined {
   return (SPANS as readonly unknown[]).includes(value) && (value as number) < loop ? (value as number) : undefined;
 }
 
-/** Chord, glide and tie, checked. */
-export function coerceMarks(note: Partial<HeldNote> | null): Pick<HeldNote, 'chord' | 'glide' | 'tied'> {
+/** Chord, glide, tie and bend, checked. */
+export function coerceMarks(note: Partial<HeldNote> | null): Pick<HeldNote, 'chord' | 'glide' | 'tied' | 'bend'> {
+  const bend = coerceBend(note?.bend);
   const chord = Array.isArray(note?.chord)
     ? [...new Set(note.chord.filter((up): up is number => typeof up === 'number' && Number.isInteger(up) && up !== 0 && Math.abs(up) <= NOTE_RANGE))].slice(0, CHORD_MAX)
     : [];
-  return { ...(chord.length > 0 ? { chord } : {}), ...(note?.glide === true ? { glide: true } : {}), ...(note?.tied === true ? { tied: true } : {}) };
+  return { ...(chord.length > 0 ? { chord } : {}), ...(note?.glide === true ? { glide: true } : {}), ...(note?.tied === true ? { tied: true } : {}), ...(bend ? { bend } : {}) };
 }
 
 export function coerceLanes(raw: unknown, loop: number): Lane[] {
@@ -277,7 +306,8 @@ export function coerceLanes(raw: unknown, loop: number): Lane[] {
       if (start === null || length === null) continue;
       const added = addNote(lane, start, length, end);
       if (added === lane) continue;
-      lane = levelNote(markNote(tuneNote(added, start, whole(note?.offset, -NOTE_RANGE, NOTE_RANGE) ?? 0), start, coerceMarks(note)), start, coerceLevel(note?.level));
+      const { bend, ...marks } = coerceMarks(note);
+      lane = levelNote(bendNote(markNote(tuneNote(added, start, whole(note?.offset, -NOTE_RANGE, NOTE_RANGE) ?? 0), start, marks), start, bend), start, coerceLevel(note?.level));
     }
     return [lane];
   });

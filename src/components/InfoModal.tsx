@@ -23,6 +23,14 @@ const MOVES = [
     body: 'Press New beat and choose a style for a whole loop: house, afro house, techno, hip-hop, R&B and more. Change anything you like. The same styles narrow the list in every sound menu.',
   },
   {
+    title: 'Turn the energy up or down',
+    body: 'Drag Energy above the tiles. Left, the beat thins out until only its bones are left. Right, hats, shakers and small answers fill the gaps, shown as dots. Your own tiles never change, so pressing twice brings back exactly what you wrote. Drop it before a big moment, then bring it back.',
+  },
+  {
+    title: 'Change the speed of one sound',
+    body: 'Press a row’s name and choose Half or Double. Everything else keeps its speed, and it always stays in time. On Layers and Piano it is in the repeat key, where it squeezes or stretches the notes you see.',
+  },
+  {
     title: 'Hold a sound under the beat',
     body: 'Open Layers, press + and drag along the line. The sound starts and stops exactly where you do. Drag either end to stretch it, its middle to move it, or up and down to change the note. Zoom in for fine edges, and drag the ruler to slide along. Snap holds everything to the grid.',
   },
@@ -44,7 +52,7 @@ const MOVES = [
   },
   {
     title: 'Shape the notes',
-    body: 'Sustain lets notes ring until the next ones. Slide glides between them. Chords plays three notes from one finger. Easy keys shows only right notes. The strip on the left bends whatever you hold. Dimmed keys are outside your scale and play their neighbour.',
+    body: 'Sustain lets notes ring until the next ones. Slide glides between them. Chords plays three notes from one finger. Easy keys shows only right notes. The strip on the left bends whatever you hold, and is recorded with the note. The line on a note shows its bend, and the wave key beside its volume removes it. Dimmed keys are outside your scale and play their neighbour.',
   },
   {
     title: 'Mix it all in Master',
@@ -65,6 +73,14 @@ const MOVES = [
   {
     title: 'Cue, then drop',
     body: 'Connect headphones with Cue to hear your edits before the room does. The screen shows both loops. Press Drop to swap yours in on the next bar.',
+  },
+  {
+    title: 'Keep up with long loops',
+    body: 'With 2 or 4 bars, the target key beside the bar numbers turns to the bar that is playing. On Layers and Piano it is beside the ruler once you zoom in. It waits while you are touching something, and picking a bar yourself switches it off.',
+  },
+  {
+    title: 'Send it as audio',
+    body: 'In the menu, Download as audio makes a WAV of your loop: 15 seconds, 30, a minute, or one round that repeats without a gap. It has your layers, piano and the effects you left on. It opens in any music or video app.',
   },
   {
     title: 'Keep it or move it',

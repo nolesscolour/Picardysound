@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioEngine } from '../audio/engine';
-import { ROWS, STEPS, getInstrument, type Instrument } from '../data/instruments';
-import { partOf } from '../data/shuffle';
+import { STEPS } from '../data/instruments';
+import { playCue, playStep } from '../audio/playStep';
 import { LanePlayer } from '../audio/lanePlayer';
 import { STOPPED, createHeadStore, type HeadStore } from '../lib/heads';
-import { cellNote, cueCellNote, cueLineChanges, heldLines, layersHaveSound, lineChanges, swingDelay, type PlaybackLayers } from '../lib/layers';
+import { layersHaveSound, type PlaybackLayers } from '../lib/layers';
 import { pageSteps, type PageSteps, type Rolls } from '../lib/roll';
-import { LANES } from '../lib/lanes';
 import { runSteps, type StepClock } from '../lib/stepClock';
 import { createTicker } from '../lib/ticker';
 
@@ -53,34 +52,6 @@ export interface SequencerApi {
   stop: () => void;
 }
 
-function velocityFor(inst: Instrument, step: number): number {
-  const offbeat = step % 4 === 2;
-  switch (partOf(inst.kind)) {
-    case 'kick':
-    case 'kickBoom':
-      return 1;
-    case 'clap':
-      return 0.96;
-    case 'hat':
-      return offbeat ? 0.92 : step % 2 === 0 ? 0.68 : 0.58;
-    case 'ohat':
-      return offbeat ? 0.9 : 0.76;
-    case 'shaker':
-      return offbeat ? 1 : 0.72;
-    case 'rain':
-      return offbeat ? 0.95 : 0.8;
-    case 'rim':
-      return step % 4 === 1 || step % 4 === 3 ? 0.88 : 0.7;
-    case 'acid':
-      return offbeat ? 0.98 : 0.84;
-    case 'organ':
-    case 'stab':
-      return 0.86;
-    default:
-      return 0.92;
-  }
-}
-
 export function useSequencer(options: SequencerOptions): SequencerApi {
   const engine = getAudioEngine();
   const [isPlaying, setIsPlaying] = useState(false);
@@ -119,46 +90,8 @@ export function useSequencer(options: SequencerOptions): SequencerApi {
       const pages = pageSteps(step, optionsRef.current.getRolls?.() ?? {});
       optionsRef.current.onSchedule?.(step, time, stepDur);
 
-      for (let row = 0; row < ROWS; row++) {
-        const live = cellNote(layers.live, row, pages.beat);
-        if (live !== null) {
-          const inst = getInstrument(layers.live.rowInstruments[row]);
-          engine.trigger(
-            inst.kind,
-            live.offset,
-            time + swingDelay(step, stepDur, layers.live.swing),
-            stepDur,
-            velocityFor(inst, pages.beat),
-            'live',
-            live.chord,
-            live.gain,
-            'beat',
-          );
-        }
-        const cue = cueCellNote(layers, row, step);
-        if (cue !== null && layers.cue) {
-          const inst = getInstrument(layers.cue.rowInstruments[row]);
-          engine.trigger(
-            inst.kind,
-            cue.offset,
-            time + swingDelay(step, stepDur, layers.cue.swing),
-            stepDur,
-            velocityFor(inst, step),
-            'cue',
-            cue.chord,
-            cue.gain,
-          );
-        }
-      }
-
-      // Places inside a step swing with the tiles, so a note drawn on the grid still lands on them.
-      const within = (swing: number) => {
-        const from = time + swingDelay(step, stepDur, swing);
-        const to = time + stepDur + swingDelay(step + 1, stepDur, swing);
-        return (at: number) => from + at * (to - from);
-      };
-      held.live.sync((line) => lineChanges(layers.live, line, line < LANES ? pages.layers : pages.piano), within(layers.live.swing), heldLines(layers.live));
-      held.cue.sync((line) => cueLineChanges(layers, line, step), within((layers.cue ?? layers.live).swing), layers.cue ? heldLines(layers.cue) : []);
+      playStep(engine, held.live, layers.live, { step, tiles: pages.beat, layers: pages.layers, piano: pages.piano }, time, stepDur);
+      playCue(engine, held.cue, layers, step, time, stepDur);
 
       queueRef.current.push({ step, pages, time, stepDur });
       if (queueRef.current.length > 16) queueRef.current.splice(0, queueRef.current.length - 16);

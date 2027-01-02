@@ -41,7 +41,7 @@ No linter is configured. `npm run build` is the type-check gate.
 - `src/data/styles.ts`: nine whole loops, one per genre, as text. The tests check every note is in its scale and nothing was dropped.
 - `src/audio/engine.ts` — Web Audio graph and all 18 procedural voices; `trigger(kind, offset, when, stepDur, velocity)` and `triggerPreview(kind, offset, stepDur, velocity)` take `InstrumentKind`, not row index. Previews are rate-limited/deduped. Reverb bus → compressor → master gain → analyser.
 - `src/audio/theory.ts` — `clamp`, `midiToFreq`, `midiToName`, `formatHz`, `formatSigned`.
-- `src/hooks/useSequencer.ts` — look-ahead scheduler (worker ticker from `lib/ticker.ts` + AudioContext clock) and a playhead store; skips `rowMuted` rows, resolves the instrument per row from `pattern.rowInstruments`.
+- `src/hooks/useSequencer.ts` — look-ahead scheduler (worker ticker from `lib/ticker.ts` + AudioContext clock) and a playhead store. What a step sounds is in `src/audio/playStep.ts`.
 - `src/hooks/usePatternHistory.ts` — gesture-aware undo/redo (80 entries, coalescing for knob ramps); `patternKey` includes `rowInstruments` and `rowMuted`. Call `endGesture()` before discrete undo/redo.
 - `src/hooks/useMediaQuery.ts` — board orientation switch.
 - `src/lib/state.ts` — v2 schema, coercion, persistence, binary share codec.
@@ -49,12 +49,12 @@ No linter is configured. `npm run build` is the type-check gate.
 
 ## State & share invariants (`src/lib/state.ts`)
 
-- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], beatMuted, lanesMuted, rowLevel: number[10], cellLevel: (number|null)[10][16×bars], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16), piano: Piano, fx: LoopFx }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
+- `PatternSnapshot = { tiles: boolean[10][16×bars], rowPitch: number[10], cellPitch: (number|null)[10][16×bars], rowInstruments: InstrumentKind[10], rowMuted: boolean[10], rowSpeed: (0.5|1|2)[10], energy (-100–100), beatMuted, lanesMuted, rowLevel: number[10], cellLevel: (number|null)[10][16×bars], bpm, swing (50–75), key (0–11), scale, chord, lanes: Lane[] (0–16), piano: Piano, fx: LoopFx }`. Bars (1, 2, 4) are implied by row length: use `stepsIn`/`barsIn`/`withBars`. `STEPS` means steps per bar.
 - Key, scale and chord apply at play time in `resolveNote` (`lib/layers.ts`, theory in `audio/harmony.ts`); stored offsets are never rewritten. Show and play notes through `resolveNote`, not raw offsets. The kick ignores the scale.
 - `AppState` adds `volume` (default `0.68`) and `hoverSound` (default `true`).
 - `STORAGE_KEY = 'picardy-state-v3'`, falling back to `LEGACY_STORAGE_KEY = 'grooveby-state-v2'` on read. Missing feel fields load as straight swing and scale `free`, so old loops sound unchanged; autosave writes the whole `AppState` via effect in `App.tsx`.
 - BPM bounds `BPM_MIN = 40`, `BPM_MAX = 300`; out-of-range values clamp.
-- Share codec version `8`; versions 2 to 7 still decode. Version 8 is 7 plus 16 bytes of effects at the end, and is only written when a loop has some, so other links still open in apps that haven't updated (tests hold real old links). Byte layout (version 7: bpm is two bytes, page mutes follow bars, lanes and piano carry a repeat length, notes carry marks and chords; `encodeShare` is the reference, this is version 5 plus the piano): `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, level, noteCount (2), (start×32 (2), length×32 (2), offset+12, level)×n)×laneCount, rowLevel×10, cellLevelCount (2), (row, step, level)×n, piano]` (the piano block is at the end; see `encodeShare`). An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
+- Share codec version `9`; versions 2 to 8 still decode. Version 8 is 7 plus 16 bytes of effects at the end. Version 9 is 8 plus bends on notes (bit 5 of the marks byte, then a count and `(at (2), by + 32)` points), energy + 100, and ten row speeds as places in `SPEEDS`. Each is only written when a loop needs it, so other links still open in apps that haven't updated (tests hold real old links). Byte layout (version 7: bpm is two bytes, page mutes follow bars, lanes and piano carry a repeat length, notes carry marks and chords; `encodeShare` is the reference, this is version 5 plus the piano): `[version, bpm, swing, key, scaleIndex, chordIndex, bars, rowPitch×10 (offset + 12), tiles (2 bytes per bar)×10, instrumentIndex×10, mute bits (2 bytes LE), overrideCount (2 bytes LE), (row, step, offset+12)×n, laneCount, (laneIndex, instrumentIndex, pitch+12, muted, level, noteCount (2), (start×32 (2), length×32 (2), offset+12, level)×n)×laneCount, rowLevel×10, cellLevelCount (2), (row, step, level)×n, piano]` (the piano block is at the end; see `encodeShare`). An array of sixteen lanes from an older save drops the untouched ones on load. `SCALES`, `CHORD_MODES` and `INSTRUMENTS` order is part of the format: append only → base64url `#p=…`. Decode rejects wrong version, bad instrument index, invalid mute bits, bad length, missing terminator. Zero tile overrides are normalised away. Share link restores pattern snapshot only; local volume and hover preference stay device-local. On boot the hash is parsed, saved locally, and stripped with `history.replaceState`; a damaged hash shows a toast and keeps the saved loop.
 - Deliberately removed from v1: focus timer/session, presets, chime, `formatCountdown`, `useFocusTimer`, `presets.ts`, `MobileDeck`, left tool rail. `coerceAppState` ignores legacy `presetId`/`durationMin`. Do not reintroduce them; tests assert their absence.
 - Share links are origin-relative (`window.location.origin + pathname + search + #p=…`).
 
@@ -92,6 +92,21 @@ No linter is configured. `npm run build` is the type-check gate.
 - `lib/roll.ts`: looping a zone only remaps which step the room plays. The clock never stops, which is what makes release land on the right beat.
 - `audio/roomFx.ts` is one set of effects, on the `live` mix before the limiter or on a page. The cue mix has none, so headphones stay clean. Chop, Wobble and Pump are scheduled per step in `tick` and need the beat running.
 - Recording uses `nearestStep()`, corrected for output latency. Playback effects that react to `isPlaying` must check `recordingRef`, because it is set before the `recording` state.
+
+## Energy, speed, bends, follow
+
+- `lib/energy.ts`: `withEnergy(pattern)` gives the loop that plays. It never touches the stored tiles, returns the same object at 0, and is cached per pattern. Going down only removes, going up only adds (tests hold this). Added tiles take their level from the part. The board shows `.is-resting` and `.is-extra`.
+- `lib/speed.ts`: `cellsAt(step, speed, loop)`. `step` must not be wrapped first, because a slow row needs two rounds. `periodOf` is how long until everything has come round; use it, not `stepsIn`, when skipping or exporting whole rounds.
+- Only rows have a speed. Layers and piano use `changePace`, which rewrites the notes and their `span`, so the picture is always what you hear.
+- `lib/bend.ts`: points are `[steps from the note's start, semitones]`, in multiples of `FINE` and `BEND_UNIT`. A note that crosses the end is split, and its `tied` half brings its own curve to the voice that is already sounding (`HeldVoice.bend`). Steps are scheduled ahead, so that hand-over has to finish the old curve before starting the new one.
+- Follow (`picardy-follow`, off by default) turns a page at a time and waits while `isTouching()`. Moving the view by hand switches it off.
+
+## Audio download
+
+- `audio/renderLoop.ts` plays the loop through a second `AudioEngine` on an `OfflineAudioContext`, and both it and the sequencer go through `playStep`, so a new kind of sound or setting belongs there, not in `useSequencer`.
+- Notes are handed over in half-second pieces with `suspend`. Firefox has no `suspend`, so there everything is scheduled at once.
+- The choice that loops plays 5 seconds of lead-in first, so its start already holds the echoes of its end, then blends 12 ms across the join.
+- The dialog renders as soon as it opens: iPad only lets a fresh press open the share sheet, so the file must be ready before Save.
 
 ## Volumes
 

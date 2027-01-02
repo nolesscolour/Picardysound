@@ -6,6 +6,7 @@ import { getRecording, type Recording } from '../lib/recordings';
 import { renderShape, toneFrequency } from './sampleMaths';
 import { RoomFx, type HoldFx } from './roomFx';
 import { SCOPES, ZONES, type Scope, type Zone } from '../lib/zones';
+import { bendAt, type BendPoint } from '../lib/bend';
 import { clamp } from './theory';
 
 export interface AudioStatus {
@@ -79,6 +80,8 @@ interface Sink {
 export interface HeldVoice {
   /** Change its volume while it sounds. */
   level: (gain: number, at?: number) => void;
+  /** Follow a written bend from `into` steps through it. No points puts it straight. */
+  bend: (points: readonly BendPoint[], into: number, at: number, stepDur: number) => void;
   stop: (at?: number) => void;
 }
 
@@ -273,6 +276,15 @@ export class AudioEngine {
   private strainListeners = new Set<() => void>();
   private budget = new Budget();
 
+  /** Give it somewhere else to play, such as a file being made. Otherwise it opens the speakers on the first press. */
+  constructor(private elsewhere: OfflineAudioContext | null = null) {}
+
+  /** For a file: everything ready, at full volume. The speakers need `unlock` instead. */
+  openFile(): void {
+    this.volume = 1;
+    this.ensureGraph();
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -459,14 +471,19 @@ export class AudioEngine {
     return track;
   }
 
-  private ensureGraph(): AudioContext {
-    if (this.ctx) return this.ctx;
+  private openContext(): AudioContext {
+    // Everything here is built from what the two kinds share. Outputs and unlocking are for speakers only.
+    if (this.elsewhere) return this.elsewhere as unknown as AudioContext;
     const Ctor: AudioContextCtor | undefined =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext;
     if (!Ctor) throw new Error('Web Audio is not supported in this browser.');
+    return new Ctor({ latencyHint: 'interactive' });
+  }
 
-    const ctx = new Ctor({ latencyHint: 'interactive' });
+  private ensureGraph(): AudioContext {
+    if (this.ctx) return this.ctx;
+    const ctx = this.openContext();
     this.ctx = ctx;
 
     this.impulse = makeImpulse(ctx, 2.7, 2.8);
@@ -810,7 +827,27 @@ export class AudioEngine {
     tunings.forEach((param) => strip?.connect(param));
     const release = getInstrument(kind).sustainSteps >= 3 ? 0.12 : 0.04;
     let stopped = false;
+    let curve: ConstantSourceNode | null = null;
+    let following: { points: readonly BendPoint[]; into: number; at: number; stepDur: number } | null = null;
     return {
+      bend: (points, into, at, stepDur) => {
+        if (stopped || (!curve && points.length === 0)) return;
+        const from = Math.max(at, ctx.currentTime, start);
+        if (!curve) {
+          curve = ctx.createConstantSource();
+          curve.offset.value = 0;
+          for (const param of tunings) curve.connect(param);
+          curve.start(from);
+          sources.push(curve);
+        }
+        const { offset: by } = curve;
+        by.cancelScheduledValues(from);
+        // Cancelling also takes away the slide on its way to this moment, so finish that first.
+        if (following) by.linearRampToValueAtTime(bendAt(following.points, following.into + (from - following.at) / following.stepDur) * 100, from);
+        following = { points, into, at: from, stepDur };
+        by.setValueAtTime(bendAt(points, into) * 100, from);
+        for (const [when, semitones] of points) if (when > into) by.linearRampToValueAtTime(semitones * 100, from + (when - into) * stepDur);
+      },
       level: (next, at = 0) => {
         if (stopped) return;
         level = heldLevel(kind) * next;

@@ -2,10 +2,12 @@
 export const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1);
 
 /** Hand a file to the person. False if they backed out. */
-export async function saveFile(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<boolean> {
-  const file = new File([bytes], name, { type: 'application/octet-stream' });
+export async function saveFile(bytes: Uint8Array<ArrayBuffer>, name: string, type = 'application/octet-stream'): Promise<boolean> {
+  const file = new File([bytes], name, { type });
+  // Sound is for sending, and the share sheet can do that as well as save it.
+  const isSound = type.startsWith('audio/');
   // Opened from an iPad's home screen there is no download list, so the share sheet does it: Save to Files.
-  if (isAppleTouch && window.matchMedia('(display-mode: standalone)').matches && navigator.canShare?.({ files: [file] })) {
+  if (isAppleTouch && (isSound || window.matchMedia('(display-mode: standalone)').matches) && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
       return true;

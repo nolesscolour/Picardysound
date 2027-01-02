@@ -10,9 +10,12 @@ import {
   isInstrumentKind,
   type InstrumentKind,
 } from '../data/instruments';
-import { CHORD_MAX, FINE, LANES, NOTE_RANGE, SHORTEST, SPANS, addNote, coerceLanes, levelNote, markNote, resizeLane, tuneNote, type HeldNote, type Lane } from './lanes';
+import { BEND_MAX, BEND_RANGE, BEND_UNIT, coerceBend, type BendPoint } from './bend';
+import { ENERGY_MAX, coerceEnergy } from './energy';
+import { CHORD_MAX, FINE, LANES, NOTE_RANGE, SHORTEST, SPANS, addNote, bendNote, coerceLanes, levelNote, markNote, resizeLane, tuneNote, type HeldNote, type Lane } from './lanes';
 import { FX_REST, coerceFx, isSent, readFx, writeFx, type LoopFx } from './loopFx';
 import { PIANO_RANGE, coercePiano, emptyPiano, resizePiano, withLine, type Piano } from './piano';
+import { SPEEDS, coerceSpeed, type Speed } from './speed';
 import { LEVEL_MAX, LEVEL_REST, coerceLevel, levelOf, withLevel } from './level';
 
 export const STORAGE_KEY = 'picardy-state-v3';
@@ -47,6 +50,10 @@ export interface PatternSnapshot {
   cellPitch: (number | null)[][];
   rowInstruments: InstrumentKind[];
   rowMuted: boolean[];
+  /** How fast each row runs: half, normal or double. */
+  rowSpeed: Speed[];
+  /** How calm or busy the tiles play, -100 to 100. It never changes the tiles themselves. */
+  energy: number;
   /** Mutes for a whole page. The piano's own mute does the same for its page. */
   beatMuted: boolean;
   lanesMuted: boolean;
@@ -117,6 +124,8 @@ export interface PatternOptions {
   rowPitch?: number[];
   cellPitch?: (number | null)[][];
   rowLevel?: number[];
+  rowSpeed?: Speed[];
+  energy?: number;
   bars?: number;
   feel?: Pick<PatternSnapshot, 'swing' | 'key' | 'scale' | 'chord'>;
   lanes?: Lane[];
@@ -142,7 +151,7 @@ export function patternFromSteps(stepsByRow: number[][], bpm: number, options: P
   const rowLevel = Array.from({ length: ROWS }, (_, row) => options.rowLevel?.[row] ?? LEVEL_REST);
   const cellLevel = Array.from({ length: ROWS }, () => Array<number | null>(length).fill(null));
   const { swing, key, scale, chord } = options.feel ?? LEGACY_FEEL;
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: false, lanesMuted: options.lanesMuted ?? false, rowLevel, cellLevel, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [], piano: options.piano ?? emptyPiano(), fx: options.fx ?? FX_REST };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowSpeed: Array.from({ length: ROWS }, (_, row) => options.rowSpeed?.[row] ?? 1), energy: options.energy ?? 0, beatMuted: false, lanesMuted: options.lanesMuted ?? false, rowLevel, cellLevel, bpm: clampBpm(bpm), swing, key, scale, chord, lanes: options.lanes ?? [], piano: options.piano ?? emptyPiano(), fx: options.fx ?? FX_REST };
 }
 
 export function createDefaultPattern(): PatternSnapshot {
@@ -157,12 +166,14 @@ export function createDefaultState(): AppState {
   };
 }
 
-/** Fresh tiles + tempo for a shuffle, keeping row voices, their volumes, held layers and effects. */
+/** Fresh tiles + tempo for a shuffle, keeping row voices, their volumes and speeds, held layers and effects. */
 export function patternFromShuffle(base: PatternSnapshot, stepsByRow: number[][], bpm: number): PatternSnapshot {
   return patternFromSteps(stepsByRow, bpm, {
     instruments: base.rowInstruments,
     muted: base.rowMuted.map(() => false),
     rowLevel: base.rowLevel,
+    rowSpeed: base.rowSpeed,
+    energy: base.energy,
     bars: barsIn(base),
     feel: base,
     lanes: base.lanes,
@@ -192,6 +203,10 @@ export function withCellLevel(pattern: PatternSnapshot, row: number, step: numbe
 export function withRowLevel(pattern: PatternSnapshot, row: number, level: number): PatternSnapshot {
   const next = coerceLevel(level);
   return pattern.rowLevel[row] === next ? pattern : { ...pattern, rowLevel: pattern.rowLevel.map((value, r) => (r === row ? next : value)) };
+}
+
+export function withRowSpeed(pattern: PatternSnapshot, row: number, speed: Speed): PatternSnapshot {
+  return pattern.rowSpeed[row] === speed ? pattern : { ...pattern, rowSpeed: pattern.rowSpeed.map((value, r) => (r === row ? speed : value)) };
 }
 
 export function countActiveTiles(tiles: boolean[][]): number {
@@ -252,6 +267,9 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const rawMuted = Array.isArray(candidate.rowMuted) ? candidate.rowMuted : [];
   const rowMuted = Array.from({ length: ROWS }, (_, row) => rawMuted[row] === true);
 
+  const rawSpeed = Array.isArray(candidate.rowSpeed) ? candidate.rowSpeed : [];
+  const rowSpeed = Array.from({ length: ROWS }, (_, row) => coerceSpeed(rawSpeed[row]));
+
   const rawRowLevel = Array.isArray(candidate.rowLevel) ? candidate.rowLevel : [];
   const rowLevel = Array.from({ length: ROWS }, (_, row) => coerceLevel(rawRowLevel[row]));
   const rawCellLevel = Array.isArray(candidate.cellLevel) ? candidate.cellLevel : [];
@@ -270,7 +288,7 @@ function coercePattern(raw: unknown): PatternSnapshot | null {
   const scale = isScaleId(candidate.scale) ? candidate.scale : LEGACY_FEEL.scale;
   const chord = isChordMode(candidate.chord) ? candidate.chord : LEGACY_FEEL.chord;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: candidate.beatMuted === true, lanesMuted: candidate.lanesMuted === true, rowLevel, cellLevel, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length), piano: coercePiano(candidate.piano, length), fx: coerceFx(candidate.fx) };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowSpeed, energy: coerceEnergy(candidate.energy), beatMuted: candidate.beatMuted === true, lanesMuted: candidate.lanesMuted === true, rowLevel, cellLevel, bpm, swing, key, scale, chord, lanes: coerceLanes(candidate.lanes, length), piano: coercePiano(candidate.piano, length), fx: coerceFx(candidate.fx) };
 }
 
 export function coerceAppState(raw: unknown): AppState | null {
@@ -306,7 +324,9 @@ export function saveStoredState(state: AppState): void {
 /* Share links — compact binary payload encoded as base64url in #p=   */
 /* ------------------------------------------------------------------ */
 
-export const SHARE_VERSION = 8;
+export const SHARE_VERSION = 9;
+/** Version 8 had no speeds, energy or bends. Loops without them are still sent as one. */
+export const NO_SPEED_VERSION = 8;
 /** Version 7 had no effects. A loop without any is still sent as one, so apps that haven't updated can open it. */
 export const NO_FX_VERSION = 7;
 /**
@@ -352,6 +372,9 @@ function fromBase64Url(token: string): Uint8Array | null {
 /** Added to a note's tuning so it fits in one byte. */
 const NOTE_BIAS = 64;
 
+/** Added to a bend so it fits in one byte. */
+const BEND_BIAS = BEND_RANGE / BEND_UNIT;
+
 const isLevel = (value: number) => value >= 0 && value <= LEVEL_MAX;
 
 function instrumentIndex(kind: InstrumentKind): number {
@@ -361,9 +384,11 @@ function instrumentIndex(kind: InstrumentKind): number {
 
 export function encodeShare(snapshot: PatternSnapshot): string {
   const length = stepsIn(snapshot);
-  const hasFx = isSent(snapshot.fx);
+  const isBent = ({ notes }: { notes: HeldNote[] }) => notes.some((note) => note.bend);
+  const isNew = snapshot.energy !== 0 || snapshot.rowSpeed.some((speed) => speed !== 1) || isBent(snapshot.piano) || snapshot.lanes.some(isBent);
+  const hasFx = isNew || isSent(snapshot.fx);
   const bytes: number[] = [
-    hasFx ? SHARE_VERSION : NO_FX_VERSION,
+    isNew ? SHARE_VERSION : hasFx ? NO_SPEED_VERSION : NO_FX_VERSION,
     clampBpm(snapshot.bpm) & 0xff,
     clampBpm(snapshot.bpm) >> 8,
     clampSwing(snapshot.swing),
@@ -374,12 +399,18 @@ export function encodeShare(snapshot: PatternSnapshot): string {
     (snapshot.beatMuted ? 1 : 0) | (snapshot.lanesMuted ? 2 : 0),
   ];
   const word = (value: number) => bytes.push(value & 0xff, value >> 8);
-  /** Marks in one byte: glide, tie, then how many chord notes follow. */
+  /** Marks in one byte: glide, tie, how many chord notes follow, and whether a bend does. */
   const writeNote = (note: HeldNote) => {
     word(note.start / FINE);
     word(note.length / FINE);
     const chord = note.chord ?? [];
-    bytes.push(note.offset + NOTE_BIAS, levelOf(note), (note.glide ? 1 : 0) | (note.tied ? 2 : 0) | (chord.length << 2), ...chord.map((up) => up + NOTE_BIAS));
+    bytes.push(note.offset + NOTE_BIAS, levelOf(note), (note.glide ? 1 : 0) | (note.tied ? 2 : 0) | (chord.length << 2) | (note.bend ? 32 : 0), ...chord.map((up) => up + NOTE_BIAS));
+    if (!note.bend) return;
+    bytes.push(note.bend.length);
+    for (const [at, by] of note.bend) {
+      word(at / FINE);
+      bytes.push(by / BEND_UNIT + BEND_BIAS);
+    }
   };
   snapshot.rowPitch.forEach((value) => bytes.push(clamp(Math.round(value), -PITCH_RANGE, PITCH_RANGE) + 12));
 
@@ -428,6 +459,7 @@ export function encodeShare(snapshot: PatternSnapshot): string {
   word(piano.notes.length);
   piano.notes.forEach(writeNote);
   if (hasFx) bytes.push(...writeFx(snapshot.fx));
+  if (isNew) bytes.push(snapshot.energy + ENERGY_MAX, ...snapshot.rowSpeed.map((speed) => SPEEDS.indexOf(speed)));
   return toBase64Url(new Uint8Array(bytes));
 }
 
@@ -501,15 +533,24 @@ export function decodeShare(token: string): PatternSnapshot | null {
     if (span === 0) return undefined;
     return (SPANS as readonly number[]).includes(span) && span < length ? span : null;
   };
-  /** Glide, tie and chord, or null when they make no sense. */
-  const readMarks = (): Pick<HeldNote, 'chord' | 'glide' | 'tied'> | null => {
+  const bends = version > NO_SPEED_VERSION;
+  /** Glide, tie, chord and bend, or null when they make no sense. */
+  const readMarks = (): Pick<HeldNote, 'chord' | 'glide' | 'tied' | 'bend'> | null => {
     if (!marked) return {};
     const flags = next();
-    const count = flags >> 2;
-    if (flags < 0 || count > CHORD_MAX) return null;
+    const count = bends ? (flags >> 2) & 7 : flags >> 2;
+    if (flags < 0 || flags > 63 || count > CHORD_MAX) return null;
     const chord = Array.from({ length: count }, () => next() - NOTE_BIAS);
     if (chord.some((up) => up === 0 || Math.abs(up) > NOTE_RANGE)) return null;
-    return { ...(count > 0 ? { chord } : {}), ...(flags & 1 ? { glide: true } : {}), ...(flags & 2 ? { tied: true } : {}) };
+    let bend: BendPoint[] | undefined;
+    if (bends && flags & 32) {
+      const points = next();
+      if (points < 1 || points > BEND_MAX) return null;
+      const read = Array.from({ length: points }, (): BendPoint => [word() * FINE, (next() - BEND_BIAS) * BEND_UNIT]);
+      bend = coerceBend(read);
+      if (bend?.length !== points || read.some(([, by]) => Math.abs(by) > BEND_RANGE)) return null;
+    }
+    return { ...(bend ? { bend } : {}), ...(count > 0 ? { chord } : {}), ...(flags & 1 ? { glide: true } : {}), ...(flags & 2 ? { tied: true } : {}) };
   };
 
   const lanes: Lane[] = [];
@@ -537,7 +578,8 @@ export function decodeShare(token: string): PatternSnapshot | null {
         if (start < 0 || held < SHORTEST || !isLevel(noteLevel) || !marks || start + held > end || Math.abs(offset) > reach) return null;
         const added = addNote(lane, start, held, end);
         if (added === lane) return null;
-        lane = levelNote(markNote(tuneNote(added, start, offset), start, marks), start, noteLevel);
+        const { bend, ...rest } = marks;
+        lane = levelNote(bendNote(markNote(tuneNote(added, start, offset), start, rest), start, bend), start, noteLevel);
       }
       lanes.push(lane);
     }
@@ -576,15 +618,18 @@ export function decodeShare(token: string): PatternSnapshot | null {
       const noteLevel = next();
       const marks = readMarks();
       if (start < 0 || held < SHORTEST || !isLevel(noteLevel) || !marks || marks.chord || start + held > end || Math.abs(offset) > PIANO_RANGE) return null;
-      const added = withLine(piano, offset, (line) => levelNote(markNote(addNote(line, start, held, end), start, marks), start, noteLevel));
+      const { bend, ...rest } = marks;
+      const added = withLine(piano, offset, (line) => levelNote(bendNote(markNote(addNote(line, start, held, end), start, rest), start, bend), start, noteLevel));
       if (added.notes.length === piano.notes.length) return null;
       piano = added;
     }
   }
   const fx = version > NO_FX_VERSION ? readFx(next) : FX_REST;
-  if (!fx || cursor !== bytes.length) return null;
+  const energy = bends ? next() - ENERGY_MAX : 0;
+  const rowSpeed = Array.from({ length: ROWS }, () => (bends ? SPEEDS[next()] : 1));
+  if (!fx || Math.abs(energy) > ENERGY_MAX || rowSpeed.some((speed) => speed === undefined) || cursor !== bytes.length) return null;
 
-  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, beatMuted: Boolean(pageMutes & 1), lanesMuted: Boolean(pageMutes & 2), rowLevel, cellLevel, bpm, ...feel, lanes, piano, fx };
+  return { tiles, rowPitch, cellPitch, rowInstruments, rowMuted, rowSpeed, energy, beatMuted: Boolean(pageMutes & 1), lanesMuted: Boolean(pageMutes & 2), rowLevel, cellLevel, bpm, ...feel, lanes, piano, fx };
 }
 
 export function shareTokenFromHash(hash: string): string | null {

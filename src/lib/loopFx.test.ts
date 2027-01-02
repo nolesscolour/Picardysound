@@ -5,7 +5,7 @@ import { styleLoop } from '../data/styles';
 import { FX_REST, coerceFx, fxKey, withFx, withFxOn, type LoopFx } from './loopFx';
 import { decodeLoopFile, encodeLoopFile } from './loopFile';
 import { KITS } from './pads';
-import { NO_FX_VERSION, SHARE_VERSION, coerceAppState, decodeShare, encodeShare, patternFromShuffle, withBars } from './state';
+import { NO_FX_VERSION, NO_SPEED_VERSION, coerceAppState, decodeShare, encodeShare, patternFromShuffle, withBars } from './state';
 
 const wet: LoopFx = withFx(withFxOn(withFxOn(FX_REST, 'layers', 'pump', true), 'layers', 'echo', true), 'beat', { filter: -40, amount: 85 });
 const versionOf = (token: string) => atob(token.replace(/-/g, '+').replace(/_/g, '/')).charCodeAt(0);
@@ -20,7 +20,7 @@ describe('effects in a loop', () => {
 
   it('survive a share link', () => {
     const token = encodeShare(loop);
-    expect(versionOf(token)).toBe(SHARE_VERSION);
+    expect(versionOf(token)).toBe(NO_SPEED_VERSION);
     expect(decodeShare(token)).toEqual(loop);
     expect(decodeShare(encodeShare({ ...loop, fx: withFxOn(withFx(wet, 'master', { filter: 100, amount: 0 }), 'master', 'swirl', true) }))?.fx.master).toEqual({ on: ['swirl'], filter: 100, amount: 0 });
   });

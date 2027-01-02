@@ -71,7 +71,7 @@ export function Slider({ label, valueText, value, min, max, rest = min, snap = 1
 
   const bar = (
     <label
-      className="slider"
+      className={`slider ${value === rest ? 'is-rest' : ''}`}
       style={{ '--low': low, '--span': high - low, '--at': at(value), '--accent': accent } as CSSProperties}
       onPointerDown={handleDown}
       onPointerMove={handleMove}

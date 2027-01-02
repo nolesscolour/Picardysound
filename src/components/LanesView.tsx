@@ -15,6 +15,7 @@ import {
   NOTE_RANGE,
   SHORTEST,
   addNote,
+  bendNote,
   freeSpan,
   lengthLabel,
   levelNote,
@@ -39,7 +40,7 @@ import { useEvent } from '../hooks/useEvent';
 import { useFeel } from './Board';
 import { LaneMenu } from './LaneMenu';
 import { PageMute } from './PageMute';
-import { NoteBar, RepeatKey, Ruler, SnapAndZoom, gridStyle } from './Timeline';
+import { BendLine, NoteBar, RepeatKey, Ruler, SnapAndZoom, gridStyle } from './Timeline';
 import { spanLabel } from '../lib/looper';
 
 export interface LaneSelection {
@@ -60,6 +61,8 @@ interface LanesViewProps {
   /** Hold notes to the grid. Off, they go exactly where you put them. */
   snapOn: boolean;
   onToggleSnap: () => void;
+  follow: boolean;
+  onFollow: (on: boolean) => void;
   /** `live` edits belong to a drag and share one undo. */
   onEdit: (lane: number, change: (lane: Lane) => Lane, live?: boolean) => void;
   onGestureStart: () => void;
@@ -79,6 +82,8 @@ interface LanesViewProps {
   onToggleMute: (lane: number) => void;
   /** Choose how soon a layer starts again. */
   onRepeat: (lane: number, span: number) => void;
+  /** Run a layer twice as fast (0.5) or half as fast (2). */
+  onPace: (lane: number, factor: 0.5 | 2) => void;
   /** Hold a sound while the pointer is down. Silent while the loop is playing, which already plays it. */
   onAudition: (finger: number, lane: number, note: Pick<HeldNote, 'offset' | 'level'> | null) => void;
 }
@@ -197,6 +202,7 @@ const LaneRow = memo(function LaneRow({
               onClick={(event) => event.detail === 0 && onSelect({ lane: index, start: note.start })}
               onDoubleClick={() => onRemove(index, note.start)}
             >
+              <BendLine bend={note.bend} length={note.length} />
               <i aria-hidden="true" />
               <span aria-hidden="true">{levelMode ? `${level}%` : name}</span>
             </button>
@@ -231,6 +237,8 @@ export function LanesView({
   levelMode,
   snapOn,
   onToggleSnap,
+  follow,
+  onFollow,
   onEdit,
   onGestureStart,
   onGestureEnd,
@@ -246,6 +254,7 @@ export function LanesView({
   onOpenPicker,
   onToggleMute,
   onRepeat,
+  onPace,
   onAudition,
 }: LanesViewProps) {
   const loop = stepsIn(pattern);
@@ -271,7 +280,7 @@ export function LanesView({
     bodyRef.current?.querySelector('.laneRow.is-current')?.scrollIntoView({ block: 'nearest' });
   }, [selection.lane, pattern.lanes.length]);
 
-  const timeline = useTimeline({ page: 'layers', loop, bodyRef, headRef, heads, followDraft, mounted: hasLanes });
+  const timeline = useTimeline({ page: 'layers', loop, bodyRef, headRef, heads, followDraft, follow, onFollow, mounted: hasLanes });
   const { view, from, visible, snap } = timeline;
   /** Null when notes may go anywhere. */
   const grid = snapOn ? snap : null;
@@ -527,6 +536,8 @@ export function LanesView({
               onLevel={setLevel}
               glide={note?.glide === true}
               onGlide={() => note && onEdit(selection.lane, (current) => markNote(current, note.start, { ...(note.chord ? { chord: note.chord } : {}), ...(note.glide ? {} : { glide: true }) }))}
+              bent={note?.bend !== undefined}
+              onStraighten={() => note && onEdit(selection.lane, (current) => bendNote(current, note.start, undefined))}
               onRemove={() => note && remove(selection.lane, note.start)}
               onGestureStart={onGestureStart}
               onGestureEnd={onGestureEnd}
@@ -534,7 +545,7 @@ export function LanesView({
           )
         )}
         <div className="laneExtras">
-          {lane && <RepeatKey span={spanOf(lane, loop)} onChange={(span) => onRepeat(selection.lane, span)} />}
+          {lane && <RepeatKey span={spanOf(lane, loop)} onChange={(span) => onRepeat(selection.lane, span)} onPace={(factor) => onPace(selection.lane, factor)} />}
           <SnapAndZoom timeline={timeline} snapOn={snapOn} onToggleSnap={onToggleSnap} around={middle} />
           <button type="button" className="key" onClick={onRecordSound} disabled={count >= LANES} aria-label="Record a sound with the microphone" title="Record a sound">
             <Mic size={17} aria-hidden="true" />

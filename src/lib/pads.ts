@@ -85,7 +85,8 @@ function spreadNotes(kind: InstrumentKind, feel: Pick<PatternSnapshot, 'key' | '
 /** Row to record a pad onto: its own sound if there is one, otherwise a row with nothing on it. */
 export function rowForPad(pattern: PatternSnapshot, pad: Pad, step: number): number | null {
   const fits = (row: number) =>
-    pattern.rowInstruments[row] === pad.kind && Math.abs(pad.offset - pattern.rowPitch[row]) <= PITCH_RANGE;
+    // Hits are written where you played them, which only a row at normal speed plays back.
+    pattern.rowInstruments[row] === pad.kind && pattern.rowSpeed[row] === 1 && Math.abs(pad.offset - pattern.rowPitch[row]) <= PITCH_RANGE;
   const rows = pattern.rowInstruments.map((_, row) => row);
   const same = rows.filter(fits);
   const free = same.find((row) => !pattern.tiles[row][step] || (pattern.cellPitch[row][step] ?? 0) + pattern.rowPitch[row] === pad.offset);
@@ -96,13 +97,14 @@ export function rowForPad(pattern: PatternSnapshot, pad: Pad, step: number): num
 export function recordPad(pattern: PatternSnapshot, pad: Pad, step: number): PatternSnapshot {
   const row = rowForPad(pattern, pad, step);
   if (row === null) return pattern;
-  const takeover = pattern.rowInstruments[row] !== pad.kind;
+  const takeover = pattern.rowInstruments[row] !== pad.kind || pattern.rowSpeed[row] !== 1;
   const set = <T,>(items: T[], value: T) => items.map((item, index) => (index === row ? value : item));
   const rowPitch = takeover ? 0 : pattern.rowPitch[row];
   const tilePitch = clamp(pad.offset - rowPitch, -PITCH_RANGE, PITCH_RANGE);
   return {
     ...pattern,
     rowInstruments: takeover ? set(pattern.rowInstruments, pad.kind) : pattern.rowInstruments,
+    rowSpeed: takeover ? set(pattern.rowSpeed, 1) : pattern.rowSpeed,
     rowPitch: takeover ? set(pattern.rowPitch, 0) : pattern.rowPitch,
     rowMuted: takeover ? set(pattern.rowMuted, false) : pattern.rowMuted,
     tiles: pattern.tiles.map((cells, r) => (r === row ? cells.map((cell, s) => cell || s === step) : cells)),

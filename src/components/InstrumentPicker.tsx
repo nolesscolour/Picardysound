@@ -13,6 +13,7 @@ import {
   type InstrumentKind,
   type RecKind,
 } from '../data/instruments';
+import { SPEEDS, SPEED_LABELS, type Speed } from '../lib/speed';
 import { freeSlot, listRecordings } from '../lib/recordings';
 
 /** Short enough to sit in one row. */
@@ -26,6 +27,9 @@ interface InstrumentPickerProps {
   anchor: HTMLElement | null;
   onSelect: (kind: InstrumentKind) => void;
   onToggleMute?: () => void;
+  /** Rows of tiles can run slower or faster than the beat. */
+  speed?: Speed;
+  onSpeed?: (speed: Speed) => void;
   /** Record something new for this row, layer or pad. */
   onRecord: () => void;
   onShape: (kind: RecKind) => void;
@@ -45,6 +49,8 @@ export function InstrumentPicker({
   anchor,
   onSelect,
   onToggleMute,
+  speed,
+  onSpeed,
   onRecord,
   onShape,
   onClose,
@@ -201,6 +207,19 @@ export function InstrumentPicker({
             Done
           </button>
         </div>
+
+        {onSpeed && (
+          <div className="speedRow" role="group" aria-label={`Speed of ${target}`}>
+            <span aria-hidden="true">Speed</span>
+            <div className="segment">
+              {SPEEDS.map((choice) => (
+                <button type="button" key={choice} aria-pressed={speed === choice} onClick={() => onSpeed(choice)}>
+                  {SPEED_LABELS[choice]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="genreRow" role="group" aria-label="Style of music">
           <button type="button" aria-pressed={genre === null} onClick={() => setGenre(null)}>

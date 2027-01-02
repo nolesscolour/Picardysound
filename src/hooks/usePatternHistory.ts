@@ -26,7 +26,7 @@ export function patternKey(pattern: PatternSnapshot): string {
     pattern.cellLevel.map((row) => row.map((value) => value ?? '').join(',')).join('|'),
     lanesKey(pattern.lanes),
     pianoKey(pattern.piano),
-  ].join('~') + fxKey(pattern.fx);
+  ].join('~') + fxKey(pattern.fx) + (pattern.energy ? `e${pattern.energy}` : '') + (pattern.rowSpeed.some((speed) => speed !== 1) ? `x${pattern.rowSpeed.join()}` : '');
 }
 
 export interface HistoryApi {

@@ -165,8 +165,8 @@ export function moveSounds(pattern: PatternSnapshot, pads: Pad[], slots: Map<Ins
   };
 }
 
-export function loopFileName(bpm: number, date = new Date()): string {
+export function loopFileName(bpm: number, date = new Date(), extension = FILE_EXTENSION): string {
   const two = (value: number) => String(value).padStart(2, '0');
   const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
-  return `picardysound-${day}-${two(date.getHours())}${two(date.getMinutes())}-${bpm}bpm${FILE_EXTENSION}`;
+  return `picardysound-${day}-${two(date.getHours())}${two(date.getMinutes())}-${bpm}bpm${extension}`;
 }

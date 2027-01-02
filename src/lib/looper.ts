@@ -1,7 +1,9 @@
 import { STEPS } from '../data/instruments';
 import { recordHeld } from './keys';
-import { SPANS, withSpan } from './lanes';
-import { recordPiano } from './piano';
+import { SPANS, canPace, paceLane, spanOf, withSpan } from './lanes';
+import { splitBend, type BendPoint } from './bend';
+import { lineOf, recordPiano } from './piano';
+import { periodOf } from './speed';
 import { stepsIn, withBars, type PatternSnapshot } from './state';
 
 /** A note as it was played, counted in steps from wherever the take began. */
@@ -10,6 +12,7 @@ export interface TakeNote {
   length: number;
   offset: number;
   glide?: true;
+  bend?: BendPoint[];
 }
 
 /** Layer number, or the piano. */
@@ -60,8 +63,9 @@ export function finishTake(pattern: PatternSnapshot, target: LoopTarget, notes: 
   const span = spanFor(notes);
   const first = Math.min(...notes.map((note) => note.start));
   const loop = stepsIn(pattern);
-  // Everything already in the loop repeats every `loop` steps, so only a whole number of those may be skipped.
-  const shift = free ? -first : span > loop ? -Math.floor(first / loop) * loop : 0;
+  // Everything already in the loop repeats every `round` steps, so only a whole number of those may be skipped.
+  const round = periodOf(pattern);
+  const shift = free ? -first : span > loop ? -Math.floor(first / round) * round : 0;
 
   let next = span > loop ? withBars(pattern, span / STEPS) : pattern;
   const whole = stepsIn(next);
@@ -80,9 +84,11 @@ export function finishTake(pattern: PatternSnapshot, target: LoopTarget, notes: 
 }
 
 /** Add one played note to a loop that is already going round. */
-export function playInto(pattern: PatternSnapshot, target: LoopTarget, { start, length, offset, glide }: TakeNote): PatternSnapshot {
-  if (target === 'piano') return { ...pattern, piano: recordPiano(pattern.piano, start, length, offset, stepsIn(pattern), glide) };
-  return recordHeld(pattern, target, start, length, offset, glide);
+export function playInto(pattern: PatternSnapshot, target: LoopTarget, { start, length, offset, glide, bend }: TakeNote): PatternSnapshot {
+  // A note that was cut short keeps only the part of its bend you can hear.
+  const [bent] = splitBend(bend, length);
+  if (target === 'piano') return { ...pattern, piano: recordPiano(pattern.piano, start, length, offset, stepsIn(pattern), glide, bent) };
+  return recordHeld(pattern, target, start, length, offset, glide, bent);
 }
 
 /** Change how soon a layer or the piano repeats. Asking for more than the loop makes the loop longer. */
@@ -91,6 +97,25 @@ export function repeatEvery(pattern: PatternSnapshot, target: LoopTarget, span: 
   const whole = stepsIn(next);
   if (target === 'piano') return { ...next, piano: withSpan(next.piano, span, whole) };
   return { ...next, lanes: next.lanes.map((lane, i) => (i === target ? withSpan(lane, span, whole) : lane)) };
+}
+
+/** Run a layer or the piano twice as fast (0.5) or half as fast (2). The same pattern comes back when it can't go further. */
+export function changePace(pattern: PatternSnapshot, target: LoopTarget, factor: 0.5 | 2): PatternSnapshot {
+  const item = target === 'piano' ? pattern.piano : pattern.lanes[target];
+  if (!item) return pattern;
+  const from = spanOf(item, stepsIn(pattern));
+  if (!canPace(from, factor)) return pattern;
+  const next = from * factor > stepsIn(pattern) ? withBars(pattern, (from * factor) / STEPS) : pattern;
+  const whole = stepsIn(next);
+  if (target !== 'piano') return { ...next, lanes: next.lanes.map((lane, i) => (i === target ? paceLane(pattern.lanes[i], factor, from, whole) : lane)) };
+  // Every pitch of the piano is a line of its own.
+  const { piano } = pattern;
+  const pitches = [...new Set(piano.notes.map((note) => note.offset))];
+  const notes = pitches
+    .flatMap((offset) => paceLane(lineOf(piano, offset), factor, from, whole).notes.map((note) => ({ ...note, offset })))
+    .sort((a, b) => a.start - b.start || a.offset - b.offset);
+  const { span: _span, ...sound } = piano;
+  return { ...next, piano: { ...sound, ...(from * factor < whole ? { span: from * factor } : {}), notes } };
 }
 
 export function spanLabel(span: number): string {

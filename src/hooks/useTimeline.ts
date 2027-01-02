@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { HeadStore } from '../lib/heads';
 import { FINE, SHORTEST, toFine } from '../lib/lanes';
+import { isTouching } from '../lib/fingers';
 import { useEvent } from './useEvent';
 
 /** Part of the loop on screen, in steps. */
@@ -21,6 +22,8 @@ export interface Timeline extends View {
   /** Steps per grid line that a finger can hit at this zoom. */
   snap: number;
   zoomTo: (next: number, around: number) => void;
+  follow: boolean;
+  onToggleFollow: () => void;
   onRulerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
@@ -33,12 +36,15 @@ interface TimelineOptions {
   headRef: RefObject<HTMLElement | null>;
   heads: HeadStore;
   followDraft: boolean;
+  /** Turn the page when the music leaves it. */
+  follow: boolean;
+  onFollow: (on: boolean) => void;
   /** Changes when the elements above appear or go. */
   mounted: boolean;
 }
 
 /** Zoom, ruler and playhead for a page of notes. Nothing really scrolls: `view` says which steps to draw. */
-export function useTimeline({ page, loop, bodyRef, headRef, heads, followDraft, mounted }: TimelineOptions): Timeline {
+export function useTimeline({ page, loop, bodyRef, headRef, heads, followDraft, follow, onFollow, mounted }: TimelineOptions): Timeline {
   const [zoom, setZoom] = useState(1);
   const [scroll, setScroll] = useState(0);
   const visible = Math.max(CLOSEST, loop / zoom);
@@ -66,6 +72,9 @@ export function useTimeline({ page, loop, bodyRef, headRef, heads, followDraft, 
     return () => observer.disconnect();
   }, [headRef, mounted]);
 
+  /** You moved the view yourself, so it stays where you put it. */
+  const letGo = useEvent(() => follow && onFollow(false));
+
   // A trackpad zooms with a pinch and slides sideways, as in any timeline.
   useEffect(() => {
     const body = bodyRef.current;
@@ -83,17 +92,32 @@ export function useTimeline({ page, loop, bodyRef, headRef, heads, followDraft, 
       const by = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
       if (span >= loop || Math.abs(by) < Math.abs(event.shiftKey ? 0 : event.deltaY)) return;
       event.preventDefault();
+      letGo();
       setScroll(Math.max(0, Math.min(loop - span, left + (by / track.width) * span)));
     };
     body.addEventListener('wheel', onWheel, { passive: false });
     return () => body.removeEventListener('wheel', onWheel);
-  }, [bodyRef, headRef, loop, mounted, zoomTo]);
+  }, [bodyRef, headRef, letGo, loop, mounted, zoomTo]);
+
+  // A page at a time: a view that slides all the time is impossible to draw on.
+  useEffect(() => {
+    if (!follow || visible >= loop) return;
+    return heads.subscribe(() => {
+      const { playhead, pages } = heads.get();
+      const head = followDraft ? playhead : pages[page];
+      if (head < 0 || isTouching()) return;
+      const step = head % loop;
+      const { from: left, visible: span } = viewRef.current;
+      if (step < left || step >= left + span) setScroll(Math.min(loop - span, Math.floor(step / span) * span));
+    });
+  }, [follow, followDraft, heads, loop, page, visible]);
 
   /** Drag the ruler to slide along the loop. */
   const onRulerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (visible >= loop || event.button !== 0) return;
     const { currentTarget: ruler, pointerId, clientX } = event;
     ruler.setPointerCapture(pointerId);
+    letGo();
     const perPixel = visible / ruler.clientWidth;
     const onMove = (move: PointerEvent) => {
       if (move.pointerId === pointerId) setScroll(Math.max(0, Math.min(loop - visible, from - (move.clientX - clientX) * perPixel)));
@@ -144,7 +168,7 @@ export function useTimeline({ page, loop, bodyRef, headRef, heads, followDraft, 
 
   // Four bars on a phone puts a step at five pixels. Snap to something a finger can hit.
   const snap = [1, 2, 4].find((size) => (width / visible) * size >= 11) ?? 4;
-  return { view, from, visible, loop, width, snap, zoomTo, onRulerDown };
+  return { view, from, visible, loop, width, snap, zoomTo, follow, onToggleFollow: () => onFollow(!follow), onRulerDown };
 }
 
 /** Where a drawing reaches, either way from where it began, so drawing backwards works too. */

@@ -15,6 +15,7 @@ import { MasterPanel } from './components/MasterPanel';
 import { PadsView } from './components/PadsView';
 import { PianoView } from './components/PianoView';
 import { FX_KEYS, FxPanel, FxTarget, PanelHandle, ROLL_KEYS, SoundPanel, type Feel, type TuneTarget } from './components/Panel';
+import { AudioDialog } from './components/AudioDialog';
 import { NewBeatDialog } from './components/NewBeatDialog';
 import { SoundRecorder } from './components/SoundRecorder';
 import { ToolsDrawer } from './components/ToolsDrawer';
@@ -42,7 +43,7 @@ import { NOTE_KEYS, offsetForMidi } from './lib/keys';
 import { LANES, NOTE_RANGE, homePitch, levelNote, newLane, shuffleLanes, suggestKind, tuneNote, type HeldNote, type Lane } from './lib/lanes';
 import { LEVEL_REST, gainOf, levelOf, withLevel } from './lib/level';
 import { hasSound, layersHaveSound, nextOffset, resolveKind, resolveNote, withSolo, type PlaybackLayers, type PlayedNote, type Solo } from './lib/layers';
-import { repeatEvery, spanLabel, type LoopTarget } from './lib/looper';
+import { changePace, repeatEvery, spanLabel, type LoopTarget } from './lib/looper';
 import { forgetAside, putAside, readAside } from './lib/mine';
 import {
   PIANO_RANGE,
@@ -87,9 +88,12 @@ import {
   withBars,
   withCellLevel,
   withRowLevel,
+  withRowSpeed,
   type AppState,
   type PatternSnapshot,
 } from './lib/state';
+import { isTouching } from './lib/fingers';
+import type { Speed } from './lib/speed';
 import { UPDATE_READY } from './lib/update';
 import {
   FILE_EXTENSION,
@@ -122,6 +126,7 @@ const COUNT_BEATS = 4;
 
 const PANEL_KEY = 'picardy-panel-v2';
 const SNAP_KEY = 'picardy-snap';
+const FOLLOW_KEY = 'picardy-follow';
 const PLAY_KEY = 'picardy-play-style';
 const PLAY_DEFAULTS: PlayStyle = { sustain: false, slide: false, chords: false, easy: false };
 /** A slide starts from the last note only while it is still in your ears, in milliseconds. */
@@ -133,6 +138,14 @@ function readPlayStyle(): PlayStyle {
     return { sustain: saved.sustain === true, slide: saved.slide === true, chords: saved.chords === true, easy: saved.easy === true };
   } catch {
     return PLAY_DEFAULTS;
+  }
+}
+
+function readFollow(): boolean {
+  try {
+    return window.localStorage.getItem(FOLLOW_KEY) === 'on';
+  } catch {
+    return false;
   }
 }
 
@@ -254,7 +267,9 @@ export default function App() {
   // Undo or a shorter loop can remove the bar that was selected.
   const loopSteps = stepsIn(pattern);
   const selection: Cell = { row: rawSelection.row, step: rawSelection.step % loopSteps };
-  const currentBar = Math.floor(selection.step / STEPS);
+  /** The bar Follow has turned to, or null while it isn't turning any. */
+  const [followedBar, setFollowedBar] = useState<number | null>(null);
+  const currentBar = followedBar !== null && followedBar * STEPS < loopSteps ? followedBar : Math.floor(selection.step / STEPS);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pitchScope, setPitchScope] = useState<'row' | 'tile'>('row');
   const [page, setPage] = useState<Page>('beat');
@@ -271,10 +286,20 @@ export default function App() {
       // Private mode: the choice lasts for this visit.
     }
   });
+  const [follow, setFollow] = useState(readFollow);
+  const changeFollow = useEvent((on: boolean) => {
+    setFollow(on);
+    try {
+      window.localStorage.setItem(FOLLOW_KEY, on ? 'on' : 'off');
+    } catch {
+      // Private mode: the choice lasts for this visit.
+    }
+  });
   const [laneSelection, setLaneSelection] = useState<LaneSelection>({ lane: 0, start: null });
   const [pianoSelection, setPianoSelection] = useState<PianoNoteId | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  const [audioOpen, setAudioOpen] = useState(false);
   const [masterOpen, setMasterOpen] = useState(false);
   const [mine, setMine] = useState(readAside);
   /** What Master lets through on its own. Never saved into the loop. */
@@ -944,6 +969,18 @@ export default function App() {
     setKeysOpen({ ...keysOpen, [which]: !keysOpen[which] });
   };
 
+  const paceSound = useEvent((target: LoopTarget, factor: 0.5 | 2) => {
+    endLooping();
+    endGesture();
+    const before = stepsIn(patternRef.current);
+    const next = changePace(patternRef.current, target, factor);
+    applyPattern(next);
+    // Notes have new starts, so nothing is chosen any more.
+    if (target === 'piano') setPianoSelection(null);
+    else setLaneSelection({ lane: target, start: null });
+    if (stepsIn(next) > before) notify(`The loop is now ${spanLabel(stepsIn(next))} long. Everything else repeats to fill it.`);
+  });
+  const setEnergy = useEvent((energy: number) => applyPattern((current) => (current.energy === energy ? current : { ...current, energy }), { coalesce: 'energy' }));
   const changeRepeat = useEvent((target: LoopTarget, span: number) => {
     endGesture();
     const longer = span > stepsIn(patternRef.current);
@@ -951,7 +988,7 @@ export default function App() {
     if (longer) notify(`The loop is now ${spanLabel(span)} long. Everything else repeats to fill it.`);
   });
 
-  const dialogOpen = home || newOpen || infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
+  const dialogOpen = home || newOpen || audioOpen || infoOpen || toolsOpen || cueOpen || picker !== null || recorder !== null;
   /** A plugged-in keyboard plays whatever the page is about: pads, the selected layer or the selected row. */
   const midi = useMidi((note, isDown) => {
     const id = `midi-${note}`;
@@ -1269,6 +1306,34 @@ export default function App() {
     (bar: number) => setSelection(({ row, step }) => ({ row, step: bar * STEPS + (step % STEPS) })),
     [],
   );
+  // Turns to the bar that is playing, and waits while you are touching something.
+  const followsBars = follow && isPlaying && page === 'beat' && loopSteps > STEPS;
+  const followedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!followsBars) return;
+    const turn = () => {
+      const { playhead, pages } = heads.get();
+      const head = cueOn ? playhead : pages.beat;
+      if (head < 0 || isTouching()) return;
+      const bar = Math.floor((head % loopSteps) / STEPS);
+      if (bar === followedRef.current) return;
+      followedRef.current = bar;
+      setFollowedBar(bar);
+    };
+    const unsubscribe = heads.subscribe(turn);
+    return () => {
+      unsubscribe();
+      // Stay on the bar you were looking at.
+      if (followedRef.current !== null) handleSelectBar(followedRef.current);
+      followedRef.current = null;
+      setFollowedBar(null);
+    };
+  }, [cueOn, followsBars, handleSelectBar, heads, loopSteps]);
+  const pickBar = (bar: number) => {
+    followedRef.current = null;
+    if (follow) changeFollow(false);
+    handleSelectBar(bar);
+  };
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -1806,6 +1871,11 @@ export default function App() {
       target: `row ${index + 1}`,
       currentKind: pattern.rowInstruments[index],
       muted: pattern.rowMuted[index],
+      speed: pattern.rowSpeed[index],
+      onSpeed: (speed: Speed) => {
+        endGesture();
+        applyPattern((current) => withRowSpeed(current, index, speed));
+      },
       onSelect: (kind: InstrumentKind) => handleInstrumentSelect(index, kind),
       onToggleMute: () => handleToggleRowMute(index),
     };
@@ -1909,7 +1979,13 @@ export default function App() {
             <BeatBar
               bars={barsIn(pattern)}
               currentBar={currentBar}
-              onSelectBar={handleSelectBar}
+              onSelectBar={pickBar}
+              follow={follow}
+              onToggleFollow={() => changeFollow(!follow)}
+              energy={pattern.energy}
+              onEnergy={setEnergy}
+              onGestureStart={beginGesture}
+              onGestureEnd={releaseGesture}
               onNew={() => setNewOpen(true)}
               muted={pattern.beatMuted}
               onToggleMute={() => togglePageMute('beat')}
@@ -1940,6 +2016,8 @@ export default function App() {
               levelMode={levelMode}
               snapOn={snapOn}
               onToggleSnap={toggleSnap}
+              follow={follow}
+              onFollow={changeFollow}
               onEdit={editLane}
               onGestureStart={beginGesture}
               onGestureEnd={releaseGesture}
@@ -1951,6 +2029,7 @@ export default function App() {
               keysOpen={keysOpen.layers}
               onToggleKeys={() => toggleKeys('layers')}
               onRepeat={changeRepeat}
+              onPace={paceSound}
               onDuplicate={duplicateLane}
               onDelete={deleteLane}
               onOpenPicker={openLanePicker}
@@ -1968,6 +2047,8 @@ export default function App() {
               levelMode={levelMode}
               snapOn={snapOn}
               onToggleSnap={toggleSnap}
+              follow={follow}
+              onFollow={changeFollow}
               onEdit={editPiano}
               onGestureStart={beginGesture}
               onGestureEnd={releaseGesture}
@@ -1982,6 +2063,7 @@ export default function App() {
               keysOpen={keysOpen.piano}
               onToggleKeys={() => toggleKeys('piano')}
               onRepeat={(span) => changeRepeat('piano', span)}
+              onPace={(factor) => paceSound('piano', factor)}
               showKeys={hasKeyboard && !keysShown}
             />
           )}
@@ -2008,7 +2090,10 @@ export default function App() {
               down={keysDown}
               style={playStyle}
               onStyle={changePlayStyle}
-              onBend={(semitones) => engine.setBend(semitones)}
+              onBend={(semitones) => {
+                engine.setBend(semitones);
+                looper.bend(semitones);
+              }}
               looper={looper}
               hasNotes={(page === 'piano' ? pattern.piano.notes : (lane?.notes ?? [])).length > 0}
               showKeys={hasKeyboard}
@@ -2206,6 +2291,14 @@ export default function App() {
             void handleShare();
           }}
           onDownload={() => void handleDownload()}
+          onAudio={
+            hasSound(pattern)
+              ? () => {
+                  setToolsOpen(false);
+                  setAudioOpen(true);
+                }
+              : undefined
+          }
           onImport={() => fileInputRef.current?.click()}
           onMine={mine ? backToMine : undefined}
           isFullscreen={isFullscreen}
@@ -2223,6 +2316,13 @@ export default function App() {
         />
       )}
 
+      {audioOpen && (
+        <AudioDialog
+          pattern={pattern}
+          onSave={(bytes) => void saveFile(bytes, loopFileName(pattern.bpm, undefined, '.wav'), 'audio/wav').then((saved) => saved && notify('Audio saved. Your loop is in it, ready to send.'))}
+          onClose={() => setAudioOpen(false)}
+        />
+      )}
       {newOpen && (
         <NewBeatDialog
           replaces={hasSound(pattern) && patternKey(pattern) !== UNTOUCHED}

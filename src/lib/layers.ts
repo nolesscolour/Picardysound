@@ -1,5 +1,6 @@
 import { snapToScale, voiceStabChord } from '../audio/harmony';
 import { getInstrument, type InstrumentKind } from '../data/instruments';
+import type { BendPoint } from './bend';
 import { LANES, noteAt, spanOf, type HeldNote, type Lane } from './lanes';
 import { LEVEL_REST, gainOf, levelOf } from './level';
 import { lineOf } from './piano';
@@ -56,6 +57,10 @@ export interface SoundingLane extends PlayedNote {
   extra?: PlayedNote[];
   /** Tuning it slides from. */
   from?: number;
+  /** How the note bends, and how many steps into it we are. */
+  bend?: { points: BendPoint[]; into: number };
+  /** The rest of a note that ran over the end of the loop: the voice carries on, but its bend is new. */
+  tied?: boolean;
 }
 
 /** From `at` (0 to 1 through the step) a layer holds `note`, or nothing. */
@@ -76,7 +81,7 @@ function changesOf(pattern: PatternSnapshot, lane: Lane | undefined, step: numbe
   const loop = spanOf(lane, stepsIn(pattern));
   const local = step % loop;
   const heard = (offset: number) => resolveKind(pattern, lane.kind, offset);
-  const sound = (note: HeldNote, attack: boolean): SoundingLane => {
+  const sound = (note: HeldNote, attack: boolean, into = 0): SoundingLane => {
     const base = heard(lane.pitch + note.offset);
     const taken = new Set([base.offset]);
     const extra = (note.chord ?? []).map((up) => heard(lane.pitch + note.offset + up)).filter(({ offset }) => !taken.has(offset) && taken.add(offset));
@@ -85,13 +90,16 @@ function changesOf(pattern: PatternSnapshot, lane: Lane | undefined, step: numbe
       ...base,
       gain: gainOf(levelOf(lane), levelOf(note)),
       kind: lane.kind,
-      attack: attack && note.length < loop && !note.tied,
+      // A bent note that fills the loop is struck again, or it would only bend once.
+      attack: attack && (note.length < loop || note.bend !== undefined) && !note.tied,
+      ...(note.bend ? { bend: { points: note.bend, into } } : {}),
+      ...(attack && note.tied ? { tied: true } : {}),
       ...(extra.length > 0 ? { extra } : {}),
       ...(before ? { from: heard((melody ? 0 : lane.pitch) + before.offset).offset } : {}),
     };
   };
   const first = noteAt(lane, local);
-  const changes: LaneChange[] = [{ at: 0, note: first && sound(first, first.start === local) }];
+  const changes: LaneChange[] = [{ at: 0, note: first && sound(first, first.start === local, local - first.start) }];
   for (const note of lane.notes) {
     const end = note.start + note.length;
     if (note.start > local && note.start < local + 1) changes.push({ at: note.start - local, note: sound(note, true) });
